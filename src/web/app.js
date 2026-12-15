@@ -56,13 +56,18 @@ const VIEWS = {
   pendientes: { title: 'Pendientes', render: renderPendientes },
   buscar: { title: 'Buscar', render: renderBuscar },
   revisar: { title: 'Revisar', render: renderRevisar },
+  mapa: { title: 'Mapa', render: renderMapa },
 };
+const VIEW_KEYS = ['hoy', 'pendientes', 'buscar', 'revisar', 'mapa'];
 
 const KIND_LABELS = { task: '📌 Tarea', reminder: '⏰ Recordatorio', idea: '💡 Idea', note: '📝 Nota', doc: '📄 Doc' };
 const KIND_EMOJI = { task: '📌', reminder: '⏰', idea: '💡', note: '📝', doc: '📄' };
 const SCOPE_LABELS = { work: '💼 Trabajo', personal: '🏠 Personal' };
 const STATUS_LABELS = { open: 'Abierto', needs_review: 'Para revisar', done: 'Hecho', archived: 'Archivado' };
 const PRIORITY_LABELS = { low: 'Baja', normal: 'Normal', high: '🔥 Alta' };
+const RELATION_LABELS = { related: 'Relacionado', blocks: 'Bloquea', derived_from: 'Deriva de', part_of: 'Parte de' };
+/** Etiqueta vista desde el otro extremo de un vínculo dirigido. */
+const RELATION_LABELS_IN = { related: 'Relacionado', blocks: 'Bloqueado por', derived_from: 'Origen de', part_of: 'Contiene' };
 const SNOOZE_OPTIONS = [
   ['p2h', '+2h'],
   ['tom9', 'Mañana 9h'],
@@ -954,6 +959,35 @@ function undoTo(id, status) {
 }
 
 // ---------------------------------------------------------------------------
+// Mapa (grafo de conocimiento)
+// ---------------------------------------------------------------------------
+
+let graphHandle = null;
+
+function destroyGraph() {
+  if (!graphHandle) return;
+  try {
+    graphHandle.destroy();
+  } catch {
+    /* best-effort */
+  }
+  graphHandle = null;
+}
+
+async function renderMapa(root, token) {
+  const mod = await import('./graph.js');
+  if (token !== state.renderToken || state.view !== 'mapa') return;
+  destroyGraph();
+  clear(root);
+  graphHandle = mod.mountGraph(root, {
+    scope: scopeQuery(),
+    load: (params) => api(`/graph${qs(params)}`),
+    openItem: (id) => openDrawer(id),
+    onError: toastError,
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Drawer de detalle / edición
 // ---------------------------------------------------------------------------
 
@@ -987,7 +1021,7 @@ function closeDrawer() {
   lastFocus?.focus?.();
 }
 
-function renderDrawer({ item, attachments, isPrivate, gcalUrl }) {
+function renderDrawer({ item, attachments, isPrivate, gcalUrl, related = [] }) {
   const body = clear($('#drawer-body'));
   $('#drawer-title').textContent = `${KIND_LABELS[item.kind] ?? 'Detalle'} · ${STATUS_LABELS[item.status] ?? item.status}`;
 
@@ -1071,6 +1105,8 @@ function renderDrawer({ item, attachments, isPrivate, gcalUrl }) {
     );
   }
 
+  form.append(relatedSection(item, related));
+
   const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary', text: 'Guardar' });
   form.append(
     h('p', { class: 'muted small', text: `Creado ${formatWhen(item.created_at)} · actualizado ${formatWhen(item.updated_at)}` }),
@@ -1121,6 +1157,235 @@ function renderDrawer({ item, attachments, isPrivate, gcalUrl }) {
       toastError(err);
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Relacionados (dentro del drawer)
+// ---------------------------------------------------------------------------
+
+function relatedReasonLabel(r) {
+  if (r.reason === 'project') return r.detail || '🗂 Mismo proyecto';
+  return r.detail || '';
+}
+
+/** Sección "🔗 Relacionados": vínculos manuales, sugerencias automáticas y widget para vincular. */
+function relatedSection(item, initialRelated) {
+  const wrap = h('section', { class: 'rel', 'aria-label': 'Relacionados' });
+  let related = initialRelated;
+  let linking = false;
+
+  const refresh = async () => {
+    try {
+      const data = await api(`/items/${item.id}/related`);
+      if (drawerItemId !== item.id) return;
+      related = data.related;
+      paint();
+    } catch (err) {
+      toastError(err);
+    }
+  };
+
+  const link = async (targetId, relation = 'related', note = null) => {
+    await api(`/items/${item.id}/links`, { method: 'POST', body: { targetId, relation, note } });
+    await refresh();
+  };
+
+  const unlink = async (r) => {
+    try {
+      await api(`/items/${item.id}/links/${r.item.id}`, { method: 'DELETE' });
+      toast(`🔗 Desvinculado de “${truncate(r.item.title, 40)}”`, {
+        label: 'Deshacer',
+        run: async () => {
+          try {
+            // Restaura respetando la dirección original del vínculo.
+            if (r.direction === 'in') await api(`/items/${r.item.id}/links`, { method: 'POST', body: { targetId: item.id, relation: r.relation, note: r.note ?? null } });
+            else await api(`/items/${item.id}/links`, { method: 'POST', body: { targetId: r.item.id, relation: r.relation, note: r.note ?? null } });
+            await refresh();
+            toast('↩️ Vínculo restaurado');
+          } catch (err) {
+            toastError(err);
+          }
+        },
+      });
+      await refresh();
+    } catch (err) {
+      toastError(err);
+    }
+  };
+
+  const titleBtn = (r) =>
+    h('button', { type: 'button', class: 'rel-title', title: r.item.title, onclick: () => openDrawer(r.item.id) }, h('span', { 'aria-hidden': 'true', text: `${KIND_EMOJI[r.item.kind] ?? '•'} ` }), r.item.title);
+
+  function paint() {
+    clear(wrap);
+    const manual = related.filter((r) => r.reason === 'manual');
+    const auto = related.filter((r) => r.reason !== 'manual');
+    wrap.append(
+      h(
+        'div',
+        { class: 'rel-head' },
+        h('span', { class: 'rel-heading', text: '🔗 Relacionados' }),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-ghost btn-sm',
+          'aria-expanded': String(linking),
+          text: linking ? 'Cancelar' : '＋ Vincular',
+          onclick: () => {
+            linking = !linking;
+            paint();
+          },
+        }),
+      ),
+    );
+    if (linking) wrap.append(linkPicker());
+    if (manual.length) {
+      wrap.append(
+        h(
+          'ul',
+          { class: 'rel-list' },
+          manual.map((r) =>
+            h(
+              'li',
+              { class: 'rel-row rel-manual' },
+              h('span', { class: `rel-relation rel-${r.relation}`, text: (r.direction === 'in' ? RELATION_LABELS_IN : RELATION_LABELS)[r.relation] ?? r.relation }),
+              h('div', { class: 'rel-main' }, titleBtn(r), r.note ? h('span', { class: 'rel-note', text: r.note }) : null),
+              h('button', {
+                type: 'button',
+                class: 'icon-btn rel-x',
+                title: 'Desvincular',
+                'aria-label': `Desvincular ${r.item.title}`,
+                text: '✕',
+                onclick: () => unlink(r),
+              }),
+            ),
+          ),
+        ),
+      );
+    }
+    if (auto.length) {
+      wrap.append(
+        h('div', { class: 'rel-sub', text: 'Sugeridos automáticamente' }),
+        h(
+          'ul',
+          { class: 'rel-list' },
+          auto.map((r) =>
+            h(
+              'li',
+              { class: 'rel-row' },
+              h('span', { class: `rel-reason rel-reason-${r.reason}`, text: relatedReasonLabel(r) }),
+              h('div', { class: 'rel-main' }, titleBtn(r)),
+              h('button', {
+                type: 'button',
+                class: 'btn btn-ghost btn-sm rel-pin',
+                title: 'Convertir en vínculo manual',
+                text: '📌 Fijar vínculo',
+                onclick: async (e) => {
+                  const btn = e.currentTarget;
+                  btn.disabled = true;
+                  try {
+                    await link(r.item.id);
+                    toast(`📌 Vinculado con “${truncate(r.item.title, 40)}”`);
+                  } catch (err) {
+                    toastError(err);
+                    btn.disabled = false;
+                  }
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+    }
+    if (!manual.length && !auto.length && !linking) {
+      wrap.append(h('p', { class: 'muted small rel-empty', text: 'Sin relacionados todavía. Vinculá ítems a mano o capturá más cosas sobre este tema.' }));
+    }
+  }
+
+  function linkPicker() {
+    const linkedIds = new Set(related.filter((r) => r.reason === 'manual').map((r) => r.item.id));
+    let selected = null;
+    let timer = null;
+    let reqToken = 0;
+    const input = h('input', { type: 'search', placeholder: 'Buscar ítem para vincular…', autocomplete: 'off', 'aria-label': 'Buscar ítem para vincular' });
+    const results = h('div', { class: 'rel-results', role: 'listbox', 'aria-label': 'Ítems candidatos' });
+    const relation = h(
+      'select',
+      { 'aria-label': 'Tipo de relación' },
+      Object.entries(RELATION_LABELS).map(([v, label]) => h('option', { value: v, text: label })),
+    );
+    const note = h('input', { type: 'text', maxlength: '200', placeholder: 'Nota (opcional)', 'aria-label': 'Nota del vínculo' });
+    const submit = h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Vincular', disabled: true });
+
+    const paintResults = (items) => {
+      clear(results);
+      const list = items.filter((i) => i.id !== item.id && !linkedIds.has(i.id)).slice(0, 8);
+      if (!list.length) {
+        results.append(h('p', { class: 'muted small', text: 'Sin resultados.' }));
+        return;
+      }
+      for (const i of list) {
+        results.append(
+          h(
+            'button',
+            {
+              type: 'button',
+              role: 'option',
+              class: 'rel-option',
+              'aria-selected': String(selected === i.id),
+              onclick: () => {
+                selected = i.id;
+                submit.disabled = false;
+                for (const b of $$('.rel-option', results)) b.setAttribute('aria-selected', String(b.dataset.id === selected));
+              },
+              dataset: { id: i.id },
+            },
+            h('span', { text: `${KIND_EMOJI[i.kind] ?? '•'} ${i.title}` }),
+            h('small', { class: `scope-${i.scope}`, text: SCOPE_LABELS[i.scope] ?? '' }),
+          ),
+        );
+      }
+    };
+
+    const search = async () => {
+      const token = ++reqToken;
+      const q = input.value.trim();
+      try {
+        const data = q ? await api(`/search${qs({ q, limit: 12 })}`) : await api(`/items${qs({ view: 'recientes', limit: 12 })}`);
+        if (token !== reqToken) return;
+        paintResults(data.items);
+      } catch (err) {
+        if (token === reqToken) clear(results).append(h('div', { class: 'error-box', text: err.message }));
+      }
+    };
+
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(search, 250);
+    });
+    // Enter no debe enviar el formulario de edición del drawer.
+    for (const el of [input, note]) el.addEventListener('keydown', (e) => e.key === 'Enter' && e.preventDefault());
+
+    submit.addEventListener('click', async () => {
+      if (!selected) return;
+      submit.disabled = true;
+      try {
+        await link(selected, relation.value, note.value.trim() || null);
+        linking = false;
+        paint();
+        toast('🔗 Vínculo creado');
+      } catch (err) {
+        submit.disabled = false;
+        toastError(err);
+      }
+    });
+
+    search();
+    setTimeout(() => input.focus(), 0);
+    return h('div', { class: 'rel-picker' }, input, results, h('div', { class: 'rel-picker-row' }, relation, note, submit));
+  }
+
+  paint();
+  return wrap;
 }
 
 // ---------------------------------------------------------------------------
@@ -1279,6 +1544,8 @@ async function rerender(keepFocus = false) {
   const view = state.view;
   const root = $('#view');
   const token = ++state.renderToken;
+  // El grafo tiene rAF y observers propios: se liberan antes de cualquier re-render.
+  destroyGraph();
   if (!root.childElementCount) root.append(h('div', { class: 'loading', text: 'Cargando…' }));
   try {
     await VIEWS[view].render(root, token);
@@ -1298,6 +1565,7 @@ function navigate() {
     if (a.dataset.view === state.view) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
+  $('#view').classList.toggle('view-wide', state.view === 'mapa');
   clear($('#view'));
   rerender();
 }
@@ -1423,10 +1691,9 @@ function wire() {
     }
     if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (!state.auth?.authenticated || !$('#capture-modal').hidden) return;
-    const views = ['hoy', 'pendientes', 'buscar', 'revisar'];
-    if (/^[1-4]$/.test(e.key)) {
+    if (/^[1-5]$/.test(e.key)) {
       e.preventDefault();
-      location.hash = `#${views[Number(e.key) - 1]}`;
+      location.hash = `#${VIEW_KEYS[Number(e.key) - 1]}`;
     } else if (e.key === 'n' || e.key === 'N') {
       e.preventDefault();
       openCapture();
@@ -1439,7 +1706,7 @@ function wire() {
 
   // Al volver a la pestaña, refrescamos (los ítems pueden haber cambiado desde Telegram).
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.auth?.authenticated && $('#drawer').hidden && state.view !== 'buscar') rerender();
+    if (document.visibilityState === 'visible' && state.auth?.authenticated && $('#drawer').hidden && state.view !== 'buscar' && state.view !== 'mapa') rerender();
   });
 }
 

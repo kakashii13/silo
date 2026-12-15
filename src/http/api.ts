@@ -11,6 +11,7 @@ import { buildGcalUrl, itemDate } from '../bot/format.js';
 import {
   ITEM_STATUSES,
   KINDS,
+  LINK_RELATIONS,
   PRIORITIES,
   SCOPES,
   type Item,
@@ -26,6 +27,7 @@ import type { Messenger } from '../messenger.js';
 import { applyItemChange, refreshReceipt, type CorrectionDeps } from '../pipeline/corrections.js';
 import { indexItemChunks } from '../pipeline/process-capture.js';
 import { getMutedUntil, MUTED_UNTIL_KEY } from '../reminders/dispatcher.js';
+import { buildKnowledgeGraph, buildRelatedItems, type RelatedItem } from '../search/graph.js';
 import { hybridSearch } from '../search/hybrid.js';
 import { endOfDay, parseLocalDateTime, QUICK_DATE_OPTIONS, resolveQuickDate, startOfDay, type QuickDateOption } from '../time.js';
 import { passesCsrfCheck, type AuthIdentity, type WebAuthenticator } from './auth.js';
@@ -92,6 +94,21 @@ const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 
+const linkBodySchema = z
+  .object({
+    targetId: z.string().regex(UUID_RE),
+    relation: z.enum(LINK_RELATIONS).default('related'),
+    note: z.string().trim().max(200).nullable().optional(),
+  })
+  .strict();
+
+const graphQuerySchema = z.object({
+  scope: z.enum(SCOPES).optional(),
+  projectId: z.string().regex(UUID_RE).optional(),
+  includeDone: z.enum(['true', 'false']).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+
 const DANGEROUS_MIME_RE = /html|svg|javascript|ecmascript|xml/i;
 
 async function readJson(c: Context): Promise<unknown> {
@@ -122,6 +139,16 @@ export function createApiApp(s: WebServices): Hono<Env> {
     now: s.now,
   };
   const gcal = (item: Item) => buildGcalUrl(item, tz);
+
+  /** Relacionados para el detalle: nunca rompe GET /items/:id. */
+  const safeRelated = async (item: Item): Promise<RelatedItem[]> => {
+    try {
+      return await buildRelatedItems(s.store, item);
+    } catch (err) {
+      s.logger.warn({ err, itemId: item.id }, 'No se pudieron calcular los relacionados');
+      return [];
+    }
+  };
 
   api.onError((err, c) => {
     s.logger.error({ err, path: c.req.path }, 'Error en la API web');
@@ -231,8 +258,55 @@ export function createApiApp(s: WebServices): Hono<Env> {
     if (!isUuid(id)) return badRequest(c, 'ID inválido');
     const item = await s.store.getItem(id);
     if (!item) return c.json({ error: 'No encontrado' }, 404);
-    const [attachments, priv] = await Promise.all([s.store.listAttachmentsByItem(id), s.store.privateItemIds([id])]);
-    return c.json({ item, attachments: attachments.map(publicAttachment), isPrivate: priv.has(id), gcalUrl: gcal(item) });
+    const [attachments, priv, related] = await Promise.all([
+      s.store.listAttachmentsByItem(id),
+      s.store.privateItemIds([id]),
+      safeRelated(item),
+    ]);
+    return c.json({ item, attachments: attachments.map(publicAttachment), isPrivate: priv.has(id), gcalUrl: gcal(item), related });
+  });
+
+  api.get('/items/:id/related', async (c) => {
+    const id = c.req.param('id');
+    if (!isUuid(id)) return badRequest(c, 'ID inválido');
+    const item = await s.store.getItem(id);
+    if (!item) return c.json({ error: 'No encontrado' }, 404);
+    return c.json({ related: await buildRelatedItems(s.store, item) });
+  });
+
+  api.post('/items/:id/links', async (c) => {
+    const id = c.req.param('id');
+    if (!isUuid(id)) return badRequest(c, 'ID inválido');
+    const parsed = linkBodySchema.safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Cuerpo inválido', z.flattenError(parsed.error).fieldErrors);
+    const body = parsed.data;
+    if (!(await s.store.getItem(id))) return c.json({ error: 'No encontrado' }, 404);
+    if (body.targetId.toLowerCase() === id.toLowerCase()) return badRequest(c, 'Un ítem no puede vincularse consigo mismo');
+    if (!(await s.store.getItem(body.targetId))) return c.json({ error: 'Ítem destino no encontrado' }, 404);
+    const link = await s.store.addItemLink(id, body.targetId, body.relation, body.note || null);
+    return c.json({ link }, 201);
+  });
+
+  api.delete('/items/:id/links/:targetId', async (c) => {
+    const id = c.req.param('id');
+    const targetId = c.req.param('targetId');
+    if (!isUuid(id) || !isUuid(targetId)) return badRequest(c, 'ID inválido');
+    await s.store.removeItemLink(id, targetId);
+    return c.json({ ok: true });
+  });
+
+  // ------------------------------------------------------------------ Grafo de conocimiento
+  api.get('/graph', async (c) => {
+    const parsed = graphQuerySchema.safeParse(c.req.query());
+    if (!parsed.success) return badRequest(c, 'Parámetros inválidos', z.flattenError(parsed.error).fieldErrors);
+    const q = parsed.data;
+    const graph = await buildKnowledgeGraph(s.store, {
+      ...(q.scope ? { scope: q.scope } : {}),
+      ...(q.projectId ? { projectId: q.projectId } : {}),
+      includeDone: q.includeDone === 'true',
+      limit: q.limit ?? 120,
+    });
+    return c.json(graph);
   });
 
   api.patch('/items/:id', async (c) => {

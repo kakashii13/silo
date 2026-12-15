@@ -165,6 +165,25 @@ export type SearchHit = {
   score: number;
 };
 
+export const LINK_RELATIONS = ['related', 'blocks', 'derived_from', 'part_of'] as const;
+export type LinkRelation = (typeof LINK_RELATIONS)[number];
+
+/** Vínculo explícito (manual) entre dos ítems. 'related' es simétrico; el resto es dirigido source → target. */
+export type ItemLink = {
+  source_id: string;
+  target_id: string;
+  relation: LinkRelation;
+  note: string | null;
+  created_at: Date;
+};
+
+/** Par no dirigido de ítems semánticamente cercanos (a < b). */
+export type SemanticPair = {
+  a: string;
+  b: string;
+  score: number;
+};
+
 export type NewItemChunk = {
   attachment_id?: string | null;
   chunk_index: number;
@@ -267,6 +286,17 @@ export interface Store {
   fallbackSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]>;
   /** Devuelve los chunks en el mismo orden que `ids` (omitiendo inexistentes). */
   getChunksByIds(ids: string[]): Promise<ItemChunk[]>;
+
+  // Vínculos y vecinos semánticos (grafo de conocimiento)
+  addItemLink(sourceId: string, targetId: string, relation?: LinkRelation, note?: string | null): Promise<ItemLink>;
+  /** Borra el vínculo entre a y b en cualquier dirección. */
+  removeItemLink(a: string, b: string): Promise<void>;
+  /** Con itemId: vínculos donde participa; sin itemId: los últimos (máx. 1000). */
+  listItemLinks(itemId?: string): Promise<ItemLink[]>;
+  /** Vecinos por embedding ya guardado (sin llamar a la IA). Excluye archivados y al propio ítem. */
+  findSimilarItems(itemId: string, limit?: number, minSimilarity?: number): Promise<SearchHit[]>;
+  /** Pares semánticos (a < b) entre los ítems dados, hasta maxPerItem vecinos por ítem. */
+  findTopSemanticPairs(itemIds: string[], minSimilarity?: number, maxPerItem?: number): Promise<SemanticPair[]>;
 
   // Recordatorios
   scheduleReminder(itemId: string, triggerAt: Date, status?: ReminderStatus): Promise<Reminder>;

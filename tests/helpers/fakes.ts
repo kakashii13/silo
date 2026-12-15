@@ -11,8 +11,10 @@ import type {
   DueReminder,
   Item,
   ItemChunk,
+  ItemLink,
   ItemListFilter,
   ItemPatch,
+  LinkRelation,
   NewAttachment,
   NewCapture,
   NewCorrection,
@@ -25,6 +27,7 @@ import type {
   ReminderStatus,
   Scope,
   SearchHit,
+  SemanticPair,
   Store,
 } from '../../src/domain.js';
 import type { Messenger } from '../../src/messenger.js';
@@ -46,6 +49,7 @@ export class FakeStore implements Store {
   chunkVecResults: ChunkSearchHit[] = [];
   chunkFallbackResults: ChunkSearchHit[] = [];
   replaceChunksCalls: Array<{ itemId: string; chunks: NewItemChunk[] }> = [];
+  links: ItemLink[] = [];
   private clock = 0;
 
   private tick(): Date {
@@ -207,7 +211,7 @@ export class FakeStore implements Store {
     return [...this.items.values()].filter((i) => i.status === 'needs_review' && (!since || i.created_at >= since)).length;
   }
   async listItems(filter: ItemListFilter = {}): Promise<Item[]> {
-    const limit = filter.limit === undefined ? 50 : Math.min(100, Math.max(1, Math.trunc(filter.limit)));
+    const limit = filter.limit === undefined ? 50 : Math.min(200, Math.max(1, Math.trunc(filter.limit)));
     const rank = (i: Item) => (i.due_at ?? i.remind_at)?.getTime() ?? Number.POSITIVE_INFINITY;
     return [...this.items.values()]
       .filter((i) => {
@@ -286,6 +290,65 @@ export class FakeStore implements Store {
       .filter((c): c is ItemChunk & { embedding: number[] | null } => Boolean(c))
       .map(({ embedding: _e, ...c }) => ({ ...c }));
   }
+  async addItemLink(sourceId: string, targetId: string, relation: LinkRelation = 'related', note: string | null = null): Promise<ItemLink> {
+    if (sourceId === targetId) throw new Error('Un ítem no puede vincularse consigo mismo');
+    if (relation === 'related') {
+      const reverse = this.links.find((l) => l.source_id === targetId && l.target_id === sourceId && l.relation === 'related');
+      if (reverse) {
+        reverse.note = note;
+        return { ...reverse };
+      }
+    }
+    const existing = this.links.find((l) => l.source_id === sourceId && l.target_id === targetId);
+    if (existing) {
+      Object.assign(existing, { relation, note });
+      return { ...existing };
+    }
+    const link: ItemLink = { source_id: sourceId, target_id: targetId, relation, note, created_at: this.tick() };
+    this.links.push(link);
+    return { ...link };
+  }
+  async removeItemLink(a: string, b: string) {
+    this.links = this.links.filter((l) => !((l.source_id === a && l.target_id === b) || (l.source_id === b && l.target_id === a)));
+  }
+  async listItemLinks(itemId?: string): Promise<ItemLink[]> {
+    return this.links
+      .filter((l) => !itemId || l.source_id === itemId || l.target_id === itemId)
+      .sort((x, y) => y.created_at.getTime() - x.created_at.getTime())
+      .slice(0, itemId ? undefined : 1000)
+      .map((l) => ({ ...l }));
+  }
+  async findSimilarItems(itemId: string, limit = 8, minSimilarity = 0.68): Promise<SearchHit[]> {
+    const src = this.embeddings.get(itemId);
+    if (!src) return [];
+    const hits: SearchHit[] = [];
+    for (const [id, emb] of this.embeddings) {
+      if (id === itemId || this.items.get(id)?.status === 'archived') continue;
+      const score = cosine(src, emb);
+      if (score >= minSimilarity) hits.push({ id, score });
+    }
+    return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  }
+  async findTopSemanticPairs(itemIds: string[], minSimilarity = 0.72, maxPerItem = 3): Promise<SemanticPair[]> {
+    if (itemIds.length < 2) return [];
+    const ids = itemIds.filter((id) => this.embeddings.has(id));
+    const pairs = new Map<string, SemanticPair>();
+    for (const id of ids) {
+      const near = ids
+        .filter((o) => o !== id)
+        .map((o) => ({ o, score: cosine(this.embeddings.get(id)!, this.embeddings.get(o)!) }))
+        .sort((x, y) => y.score - x.score)
+        .slice(0, maxPerItem)
+        .filter((n) => n.score >= minSimilarity);
+      for (const { o, score } of near) {
+        const [a, b] = id < o ? [id, o] : [o, id];
+        const key = `${a}|${b}`;
+        const prev = pairs.get(key);
+        if (!prev || prev.score < score) pairs.set(key, { a, b, score });
+      }
+    }
+    return [...pairs.values()].sort((x, y) => y.score - x.score);
+  }
   async scheduleReminder(itemId: string, triggerAt: Date, status: ReminderStatus = 'scheduled') {
     await this.cancelReminders(itemId);
     const r: Reminder = { id: randomUUID(), item_id: itemId, trigger_at: triggerAt, status, attempts: 0, last_sent_at: null, created_at: this.tick() };
@@ -332,6 +395,20 @@ export class FakeStore implements Store {
   activeReminders(itemId: string) {
     return this.reminders.filter((r) => r.item_id === itemId && (r.status === 'scheduled' || r.status === 'snoozed'));
   }
+}
+
+function cosine(a: number[], b: number[]): number {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    dot += x * y;
+    na += x * x;
+    nb += y * y;
+  }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0;
 }
 
 export interface SentMessage {

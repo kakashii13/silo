@@ -7,8 +7,10 @@ import type {
   DueReminder,
   Item,
   ItemChunk,
+  ItemLink,
   ItemListFilter,
   ItemPatch,
+  LinkRelation,
   NewAttachment,
   NewCapture,
   NewCorrection,
@@ -21,6 +23,7 @@ import type {
   ReminderStatus,
   Scope,
   SearchHit,
+  SemanticPair,
   Store,
 } from '../domain.js';
 import { toVectorLiteral, withTransaction, type Pool } from './pool.js';
@@ -337,7 +340,7 @@ export class PgStore implements Store {
         : filter.status === 'done'
         ? 'updated_at DESC'
         : `COALESCE(due_at, remind_at) ASC NULLS LAST, priority = 'high' DESC, updated_at DESC`;
-    const limit = clampLimit(filter.limit);
+    const limit = clampLimit(filter.limit, 50, 200);
     const { rows } = await this.pool.query<Item>(
       `SELECT ${ITEM_COLUMNS} FROM items WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${param(limit)}`,
       values,
@@ -466,6 +469,92 @@ export class PgStore implements Store {
     return ids.map((id) => byId.get(id)).filter((r): r is ItemChunk => Boolean(r));
   }
 
+  // ---------------------------------------------------------------- Vínculos y vecinos
+  async addItemLink(sourceId: string, targetId: string, relation: LinkRelation = 'related', note: string | null = null): Promise<ItemLink> {
+    if (sourceId === targetId) throw new Error('Un ítem no puede vincularse consigo mismo');
+    return withTransaction(this.pool, async (client) => {
+      if (relation === 'related') {
+        // 'related' es simétrico: si ya existe B→A, lo reutilizamos en vez de duplicar A→B.
+        const { rows } = await client.query<ItemLink>(
+          `UPDATE item_links SET note = $3
+            WHERE source_id = $2 AND target_id = $1 AND relation = 'related'
+            RETURNING *`,
+          [sourceId, targetId, note],
+        );
+        if (rows[0]) return rows[0];
+      }
+      const { rows } = await client.query<ItemLink>(
+        `INSERT INTO item_links (source_id, target_id, relation, note)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (source_id, target_id) DO UPDATE SET relation = EXCLUDED.relation, note = EXCLUDED.note
+         RETURNING *`,
+        [sourceId, targetId, relation, note],
+      );
+      return rows[0]!;
+    });
+  }
+
+  async removeItemLink(a: string, b: string): Promise<void> {
+    await this.pool.query(
+      'DELETE FROM item_links WHERE (source_id = $1 AND target_id = $2) OR (source_id = $2 AND target_id = $1)',
+      [a, b],
+    );
+  }
+
+  async listItemLinks(itemId?: string): Promise<ItemLink[]> {
+    const { rows } = itemId
+      ? await this.pool.query<ItemLink>(
+          'SELECT * FROM item_links WHERE source_id = $1 OR target_id = $1 ORDER BY created_at DESC',
+          [itemId],
+        )
+      : await this.pool.query<ItemLink>('SELECT * FROM item_links ORDER BY created_at DESC LIMIT 1000');
+    return rows;
+  }
+
+  async findSimilarItems(itemId: string, limit = 8, minSimilarity = 0.68): Promise<SearchHit[]> {
+    const { rows } = await this.pool.query<{ id: string; score: number }>(
+      `SELECT other.id, 1 - (other.embedding <=> src.embedding) AS score
+         FROM items src
+         JOIN items other ON other.id <> src.id
+        WHERE src.id = $1
+          AND src.embedding IS NOT NULL
+          AND other.embedding IS NOT NULL
+          AND other.status <> 'archived'
+          AND 1 - (other.embedding <=> src.embedding) >= $3
+        ORDER BY other.embedding <=> src.embedding
+        LIMIT $2`,
+      [itemId, limit, minSimilarity],
+    );
+    return rows.map((r) => ({ id: r.id, score: Number(r.score) }));
+  }
+
+  async findTopSemanticPairs(itemIds: string[], minSimilarity = 0.72, maxPerItem = 3): Promise<SemanticPair[]> {
+    if (itemIds.length < 2) return [];
+    const { rows } = await this.pool.query<{ a: string; b: string; score: number }>(
+      `WITH src AS (
+         SELECT id, embedding FROM items WHERE id = ANY($1::uuid[]) AND embedding IS NOT NULL
+       ),
+       nn AS (
+         SELECT s.id AS src_id, n.id AS dst_id, n.score
+           FROM src s
+           CROSS JOIN LATERAL (
+             SELECT o.id, 1 - (o.embedding <=> s.embedding) AS score
+               FROM src o
+              WHERE o.id <> s.id
+              ORDER BY o.embedding <=> s.embedding
+              LIMIT $3
+           ) n
+          WHERE n.score >= $2
+       )
+       SELECT LEAST(src_id, dst_id)::text AS a, GREATEST(src_id, dst_id)::text AS b, MAX(score) AS score
+         FROM nn
+        GROUP BY 1, 2
+        ORDER BY score DESC`,
+      [itemIds, minSimilarity, maxPerItem],
+    );
+    return rows.map((r) => ({ a: r.a, b: r.b, score: Number(r.score) }));
+  }
+
   // ---------------------------------------------------------------- Recordatorios
   async scheduleReminder(itemId: string, triggerAt: Date, status: ReminderStatus = 'scheduled'): Promise<Reminder> {
     return withTransaction(this.pool, async (client) => {
@@ -564,6 +653,7 @@ export class PgStore implements Store {
       reminders: await q('SELECT * FROM reminders ORDER BY created_at'),
       corrections: await q('SELECT * FROM corrections ORDER BY created_at'),
       settings: await q('SELECT * FROM settings ORDER BY key'),
+      item_links: await q('SELECT * FROM item_links ORDER BY created_at'),
     };
   }
 
@@ -573,10 +663,10 @@ export class PgStore implements Store {
   }
 }
 
-/** Acota el LIMIT de listados a 1..100 (default 50). */
-export function clampLimit(limit: number | undefined, fallback = 50): number {
+/** Acota el LIMIT de listados a 1..max (default 50, máx. 100; el grafo pide hasta 200). */
+export function clampLimit(limit: number | undefined, fallback = 50, max = 100): number {
   if (limit === undefined || !Number.isFinite(limit)) return fallback;
-  return Math.min(100, Math.max(1, Math.trunc(limit)));
+  return Math.min(max, Math.max(1, Math.trunc(limit)));
 }
 
 /** row_to_json devuelve fechas como string: las convertimos de nuevo a Date. */

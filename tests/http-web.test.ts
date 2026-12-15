@@ -82,7 +82,7 @@ describe('Web App · modo token', () => {
     expect(shell.headers.get('content-security-policy')).toContain("script-src 'self'");
     expect(shell.headers.get('x-frame-options')).toBe('DENY');
     expect(await shell.text()).toContain('<script type="module" src="/app.js"></script>');
-    for (const asset of ['/app.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/sw.js']) {
+    for (const asset of ['/app.js', '/graph.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/sw.js']) {
       expect((await app.request(asset)).status, asset).toBe(200);
     }
     expect((await app.request('/health')).status).toBe(200);
@@ -255,6 +255,119 @@ describe('Web App · modo token', () => {
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: 'CSRF check failed' });
     expect((await store.getItem(item.id))?.status).toBe('open');
+  });
+
+  it('vínculos: POST crea (201), valida auto-vínculo, destino, cuerpo y CSRF; DELETE en ambos sentidos', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const a = await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'A' });
+    const b = await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'B' });
+    const missing = '00000000-0000-4000-8000-000000000000';
+
+    const created = await app.request(`/api/items/${a.id}/links`, authed(json('POST', { targetId: b.id, relation: 'blocks', note: '  antes del deploy ' })));
+    expect(created.status).toBe(201);
+    expect(((await created.json()) as { link: unknown }).link).toMatchObject({ source_id: a.id, target_id: b.id, relation: 'blocks', note: 'antes del deploy' });
+
+    // default related
+    const c = await store.insertItem({ scope: 'work', kind: 'idea', status: 'open', title: 'C' });
+    const rel = await app.request(`/api/items/${a.id}/links`, authed(json('POST', { targetId: c.id })));
+    expect(((await rel.json()) as { link: { relation: string; note: null } }).link).toMatchObject({ relation: 'related', note: null });
+
+    const self = await app.request(`/api/items/${a.id}/links`, authed(json('POST', { targetId: a.id })));
+    expect(self.status).toBe(400);
+    expect(await self.json()).toEqual({ error: 'Un ítem no puede vincularse consigo mismo' });
+    const noTarget = await app.request(`/api/items/${a.id}/links`, authed(json('POST', { targetId: missing })));
+    expect(noTarget.status).toBe(404);
+    expect(await noTarget.json()).toEqual({ error: 'Ítem destino no encontrado' });
+    expect((await app.request(`/api/items/${missing}/links`, authed(json('POST', { targetId: b.id })))).status).toBe(404);
+    expect((await app.request('/api/items/nope/links', authed(json('POST', { targetId: b.id })))).status).toBe(400);
+    expect((await app.request(`/api/items/${a.id}/links`, authed(json('POST', { targetId: b.id, relation: 'odia' })))).status).toBe(400);
+    expect((await app.request(`/api/items/${a.id}/links`, authed(json('POST', { targetId: b.id, extra: 1 })))).status).toBe(400);
+    expect((await app.request(`/api/items/${a.id}/links`, authed(json('POST', { targetId: b.id, note: 'x'.repeat(201) })))).status).toBe(400);
+
+    const csrf = await app.request(`/api/items/${a.id}/links`, {
+      method: 'POST',
+      body: JSON.stringify({ targetId: b.id }),
+      headers: { cookie: COOKIE, 'Content-Type': 'application/json' },
+    });
+    expect(csrf.status).toBe(403);
+    const csrfDel = await app.request(`/api/items/${a.id}/links/${b.id}`, { method: 'DELETE', headers: { cookie: COOKIE } });
+    expect(csrfDel.status).toBe(403);
+    expect(store.links).toHaveLength(2);
+
+    expect((await app.request(`/api/items/${a.id}/links/nope`, authed({ method: 'DELETE' }))).status).toBe(400);
+    // Borrar desde el otro extremo también elimina el vínculo
+    const del = await app.request(`/api/items/${b.id}/links/${a.id}`, authed({ method: 'DELETE' }));
+    expect(del.status).toBe(200);
+    expect(await del.json()).toEqual({ ok: true });
+    expect(store.links.map((l) => l.target_id)).toEqual([c.id]);
+  });
+
+  it('detalle incluye related y /items/:id/related devuelve manuales + automáticos', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const a = await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'A', people: ['Juan'] });
+    const b = await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'B' });
+    const c = await store.insertItem({ scope: 'personal', kind: 'idea', status: 'open', title: 'C', people: ['juan'] });
+    await store.addItemLink(a.id, b.id, 'part_of');
+
+    const detail = (await (await app.request(`/api/items/${a.id}`, authed())).json()) as { related: Array<{ item: { id: string }; reason: string; relation?: string }> };
+    expect(detail.related.map((r) => [r.item.id, r.reason])).toEqual([
+      [b.id, 'manual'],
+      [c.id, 'shared_person'],
+    ]);
+    expect(detail.related[0]!.relation).toBe('part_of');
+
+    const res = await app.request(`/api/items/${a.id}/related`, authed());
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { related: unknown[] }).related).toHaveLength(2);
+    expect((await app.request('/api/items/nope/related', authed())).status).toBe(400);
+    expect((await app.request('/api/items/00000000-0000-4000-8000-000000000000/related', authed())).status).toBe(404);
+
+    // Si el cálculo falla, el detalle sigue respondiendo con related: []
+    store.listItemLinks = async () => {
+      throw new Error('boom');
+    };
+    const degraded = await app.request(`/api/items/${a.id}`, authed());
+    expect(degraded.status).toBe(200);
+    expect(((await degraded.json()) as { related: unknown[] }).related).toEqual([]);
+  });
+
+  it('grafo: nodos, aristas, proyectos, filtros y validación', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const p = await store.createProject({ scope: 'work', name: 'ACME', slug: 'acme', aliases: [] });
+    const a = await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'A', tags: ['x'], project_id: p.id });
+    const b = await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'B', tags: ['x'] });
+    await store.insertItem({ scope: 'personal', kind: 'task', status: 'done', title: 'Hecho', tags: ['x'] });
+    await store.addItemLink(a.id, b.id);
+
+    const res = await app.request('/api/graph', authed());
+    expect(res.status).toBe(200);
+    const g = (await res.json()) as { nodes: Array<{ title: string; degree: number }>; edges: Array<{ kind: string }>; projects: Array<{ name: string }> };
+    expect(g.nodes.map((n) => n.title).sort()).toEqual(['A', 'B']);
+    expect(g.edges).toEqual([expect.objectContaining({ kind: 'manual', weight: 1 })]);
+    expect(g.nodes.every((n) => n.degree === 1)).toBe(true);
+    expect(g.projects.map((x) => x.name)).toEqual(['ACME']);
+
+    const done = (await (await app.request('/api/graph?includeDone=true&scope=personal', authed())).json()) as { nodes: Array<{ title: string }> };
+    expect(done.nodes.map((n) => n.title)).toEqual(['Hecho']);
+    const proj = (await (await app.request(`/api/graph?projectId=${p.id}&limit=5`, authed())).json()) as { nodes: Array<{ title: string }> };
+    expect(proj.nodes.map((n) => n.title)).toEqual(['A']);
+
+    for (const bad of ['scope=otro', 'projectId=nope', 'limit=0', 'limit=500', 'includeDone=si']) {
+      expect((await app.request(`/api/graph?${bad}`, authed())).status, bad).toBe(400);
+    }
+    expect((await app.request('/api/graph')).status).toBe(401);
+  });
+
+  it('shell: /graph.js se sirve como JS y la navegación incluye el Mapa', async () => {
+    const { app } = setup({ mode: 'token', token: TOKEN });
+    const js = await app.request('/graph.js');
+    expect(js.status).toBe(200);
+    expect(js.headers.get('content-type')).toContain('text/javascript');
+    expect(await js.text()).toContain('export function mountGraph');
+    const html = await (await app.request('/')).text();
+    expect(html).toContain('href="#mapa"');
+    const sw = await (await app.request('/sw.js')).text();
+    expect(sw).toContain("'/graph.js'");
   });
 
   it('captura web: crea raw_capture sin chat_id, encola y permite polling', async () => {
