@@ -1,33 +1,155 @@
-// Vista Pendientes: abiertos / hechos recientes, filtro por proyecto, nuevo proyecto y gestor.
-import { FolderPlus, ListChecks, PartyPopper, Settings2, X } from 'lucide-react';
-import { useState } from 'react';
+// Vista Tareas (#tareas, alias #pendientes): abiertas / hechas, agrupaciones (prioridad, proyecto,
+// fecha, estado), filtros combinables (proyecto, prioridad, persona, etiqueta, texto) y paginación.
+import { ListChecks, PartyPopper, Plus, Search, Settings2, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ItemList } from '../components/ItemCard';
-import { ProjectsManager } from '../components/ProjectsManager';
-import { useToast } from '../components/Toast';
-import { Button, Empty, ErrorBox, Loading, Pill, Segmented } from '../components/ui';
+import { LoadMoreFooter } from '../components/KnowledgeCard';
+import { Button, Empty, ErrorBox, Loading, Pill, SectionHead, Segmented } from '../components/ui';
 import { api, qs } from '../lib/api';
 import { useApp, useAsync } from '../lib/app';
-import { splitList } from '../lib/format';
-import type { Item, Project, Scope } from '../lib/types';
+import { dayDiff, itemDate, PRIORITY_LABELS } from '../lib/format';
+import { usePagedItems } from '../lib/paged';
+import { projectHref } from '../lib/router';
+import type { Facets, Item, Priority, Project } from '../lib/types';
+
+type GroupBy = 'none' | 'priority' | 'project' | 'date' | 'status';
+const GROUPS: Array<[GroupBy, string]> = [
+  ['none', 'Sin agrupar'],
+  ['priority', 'Prioridad'],
+  ['project', 'Proyecto'],
+  ['date', 'Fecha'],
+  ['status', 'Estado'],
+];
+const PAGE = 50;
+/** Etiquetas de estado de trabajo (se agrupan en este orden; el resto va a "Otros"). */
+const STATUS_TAGS: Array<[string, string]> = [
+  ['en-proceso', 'En proceso'],
+  ['estancado', 'Estancado'],
+  ['testing', 'Testing'],
+];
 
 // Preferencias de la vista que sobreviven al cambiar de vista (no a recargar).
-const prefs = { projectId: '', done: false };
+const prefs: { projectId: string; done: boolean; groupBy: GroupBy; priority: '' | Priority; person: string; tag: string; q: string } = {
+  projectId: '',
+  done: false,
+  groupBy: 'none',
+  priority: '',
+  person: '',
+  tag: '',
+  q: '',
+};
 
-export function Pendientes() {
-  const { scope, scopeParam, version, projects } = useApp();
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = window.setTimeout(() => setV(value), ms);
+    return () => window.clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+type Group = { key: string; title: string; items: Item[]; tone?: 'danger'; extra?: ReactNode };
+
+function groupItems(items: Item[], by: GroupBy, projectById: (id: string | null) => Project | null): Group[] {
+  if (by === 'priority') {
+    return (['high', 'normal', 'low'] as const).map((p) => ({ key: p, title: PRIORITY_LABELS[p], items: items.filter((i) => i.priority === p), ...(p === 'high' ? { tone: 'danger' as const } : {}) }));
+  }
+  if (by === 'project') {
+    const map = new Map<string, Group>();
+    for (const i of items) {
+      const project = projectById(i.project_id);
+      const key = project?.id ?? 'none';
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          title: project?.name ?? 'Sin proyecto',
+          items: [],
+          ...(project ? { extra: <a href={projectHref(project.slug)} className="text-[0.75rem] font-medium text-fg-3 hover:text-accent">Abrir</a> } : {}),
+        });
+      }
+      map.get(key)!.items.push(i);
+    }
+    return [...map.values()].sort((a, b) => (a.key === 'none' ? 1 : b.key === 'none' ? -1 : a.title.localeCompare(b.title, 'es')));
+  }
+  if (by === 'date') {
+    const now = Date.now();
+    const buckets: Group[] = [
+      { key: 'overdue', title: 'Vencidas', items: [], tone: 'danger' },
+      { key: 'today', title: 'Hoy', items: [] },
+      { key: 'next', title: 'Próximas', items: [] },
+      { key: 'none', title: 'Sin fecha', items: [] },
+    ];
+    for (const i of items) {
+      const d = itemDate(i);
+      if (!d) buckets[3]!.items.push(i);
+      else if (new Date(d).getTime() < now && i.status !== 'done') buckets[0]!.items.push(i);
+      else if (dayDiff(new Date(d)) === 0) buckets[1]!.items.push(i);
+      else if (dayDiff(new Date(d)) < 0) buckets[0]!.items.push(i);
+      else buckets[2]!.items.push(i);
+    }
+    return buckets;
+  }
+  if (by === 'status') {
+    const norm = (t: string) => t.toLowerCase().replace(/^#/, '').replace(/[\s_]+/g, '-');
+    const groups: Group[] = [...STATUS_TAGS.map(([key, title]) => ({ key, title, items: [] as Item[] })), { key: 'otros', title: 'Otros', items: [] }];
+    for (const i of items) {
+      const tags = i.tags.map(norm);
+      const idx = STATUS_TAGS.findIndex(([key]) => tags.includes(key));
+      groups[idx === -1 ? groups.length - 1 : idx]!.items.push(i);
+    }
+    return groups;
+  }
+  return [{ key: 'all', title: '', items }];
+}
+
+export function Tareas() {
+  const { scope, scopeParam, version, projects, projectById, openCreateModal, setProjectsManagerOpen } = useApp();
   const [projectId, setProjectIdState] = useState(prefs.projectId);
   const [done, setDoneState] = useState(prefs.done);
-  const [showForm, setShowForm] = useState(false);
-  const [managerOpen, setManagerOpen] = useState(false);
+  const [groupBy, setGroupByState] = useState<GroupBy>(prefs.groupBy);
+  const [priority, setPriorityState] = useState<'' | Priority>(prefs.priority);
+  const [person, setPersonState] = useState(prefs.person);
+  const [tag, setTagState] = useState(prefs.tag);
+  const [q, setQState] = useState(prefs.q);
+  const qDebounced = useDebounced(q.trim(), 250);
   const setProjectId = (v: string) => setProjectIdState((prefs.projectId = v));
   const setDone = (v: boolean) => setDoneState((prefs.done = v));
+  const setGroupBy = (v: GroupBy) => setGroupByState((prefs.groupBy = v));
+  const setPriority = (v: '' | Priority) => setPriorityState((prefs.priority = v));
+  const setPerson = (v: string) => setPersonState((prefs.person = v));
+  const setTag = (v: string) => setTagState((prefs.tag = v));
+  const setQ = (v: string) => setQState((prefs.q = v));
 
-  const { data, error, loading } = useAsync(
-    () => api<{ items: Item[] }>(`/items${qs({ view: 'pendientes', scope: scopeParam, projectId, status: done ? 'done' : '', limit: 100 })}`),
+  // Si el proyecto filtrado se archivó, volvemos a "Todos".
+  useEffect(() => {
+    if (projectId && projectId !== 'none' && projects.length && !projects.some((p) => p.id === projectId)) setProjectId('');
+  }, [projects, projectId]);
+
+  const paged = usePagedItems(
+    {
+      view: 'tareas',
+      scope: scopeParam,
+      projectId,
+      status: done ? 'done' : '',
+      priority,
+      person,
+      tag,
+      q: qDebounced,
+      sort: groupBy === 'priority' && !done ? 'priority' : '',
+    },
+    PAGE,
+  );
+  const facets = useAsync(
+    () => api<Facets>(`/facets${qs({ kinds: 'task,reminder', scope: scopeParam, projectId, status: done ? 'done' : '' })}`),
     [scopeParam, projectId, done, version],
   );
 
   const visibleProjects = projects.filter((p) => scope === 'all' || p.scope === scope);
+  const people = facets.data?.people ?? [];
+  const tags = facets.data?.tags ?? [];
+  const filtered = Boolean(projectId || priority || person || tag || q.trim());
+  const groups = paged.items ? groupItems(paged.items, groupBy, projectById).filter((g) => g.items.length) : [];
+  const showScope = scope === 'all';
 
   return (
     <div className="flex flex-col gap-4">
@@ -37,19 +159,38 @@ export function Pendientes() {
           value={done ? 'done' : 'open'}
           onChange={(v) => setDone(v === 'done')}
           options={[
-            { value: 'open', label: 'Abiertos' },
-            { value: 'done', label: 'Hechos recientes' },
+            { value: 'open', label: 'Abiertas' },
+            { value: 'done', label: 'Hechas recientes' },
           ]}
         />
+        <label className="inline-flex items-center gap-1.5 text-[0.8rem] text-fg-3">
+          <span className="hidden sm:inline">Agrupar por</span>
+          <select className="input h-8 w-auto py-0 text-[0.82rem]" aria-label="Agrupar por" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
+            {GROUPS.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <span className="flex-1" />
-        <Button size="sm" variant="ghost" icon={showForm ? X : FolderPlus} onClick={() => setShowForm((v) => !v)}>
-          {showForm ? 'Cancelar' : 'Nuevo proyecto'}
+        <Button size="sm" variant="ghost" icon={Settings2} onClick={() => setProjectsManagerOpen(true)} title="Gestionar proyectos">
+          <span className="hidden sm:inline">Proyectos</span>
         </Button>
-        <Button size="sm" variant="ghost" icon={Settings2} onClick={() => setManagerOpen(true)} title="Gestionar proyectos">
-          Proyectos
+        <Button
+          size="sm"
+          variant="primary"
+          icon={Plus}
+          onClick={() => {
+            const p = projectId && projectId !== 'none' ? projectById(projectId) : null;
+            openCreateModal({ kind: 'task', ...(p ? { projectId: p.id, scope: p.scope } : {}) });
+          }}
+        >
+          Nueva tarea
         </Button>
       </div>
-      <div className="scroll-x">
+
+      <div className="scroll-x" role="group" aria-label="Proyecto">
         <Pill active={projectId === ''} onClick={() => setProjectId('')}>
           Todos
         </Pill>
@@ -63,66 +204,91 @@ export function Pendientes() {
           </Pill>
         ))}
       </div>
-      {showForm ? (
-        <NewProjectForm
-          onCreated={(p) => {
-            setShowForm(false);
-            setProjectId(p.id);
-          }}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Segmented<'' | Priority>
+          label="Prioridad"
+          size="sm"
+          value={priority}
+          onChange={setPriority}
+          options={[
+            { value: '', label: 'Todas' },
+            { value: 'high', label: 'Alta' },
+            { value: 'normal', label: 'Normal' },
+            { value: 'low', label: 'Baja' },
+          ]}
         />
+        <select className="input h-8 w-auto max-w-[11rem] py-0 text-[0.82rem]" aria-label="Persona" value={person} onChange={(e) => setPerson(e.target.value)}>
+          <option value="">Todas las personas</option>
+          {person && !people.some((p) => p.value.toLowerCase() === person.toLowerCase()) ? <option value={person}>{person}</option> : null}
+          {people.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.value} ({p.count})
+            </option>
+          ))}
+        </select>
+        <select className="input h-8 w-auto max-w-[11rem] py-0 text-[0.82rem]" aria-label="Etiqueta" value={tag} onChange={(e) => setTag(e.target.value)}>
+          <option value="">Todas las etiquetas</option>
+          {tag && !tags.some((t) => t.value.toLowerCase() === tag.toLowerCase()) ? <option value={tag}>#{tag}</option> : null}
+          {tags.map((t) => (
+            <option key={t.value} value={t.value}>
+              #{t.value} ({t.count})
+            </option>
+          ))}
+        </select>
+        <div className="relative min-w-[10rem] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" aria-hidden />
+          <input type="search" className="input h-8 py-0 pl-8 text-[0.85rem]" placeholder="Filtrar…" aria-label="Filtrar tareas por texto" maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        {filtered ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={X}
+            onClick={() => {
+              setProjectId('');
+              setPriority('');
+              setPerson('');
+              setTag('');
+              setQ('');
+            }}
+          >
+            Limpiar
+          </Button>
+        ) : null}
+      </div>
+
+      {paged.error && !paged.items ? <ErrorBox>{paged.error.message}</ErrorBox> : null}
+      {!paged.items && paged.loading ? <Loading /> : null}
+      {paged.items && !paged.items.length ? (
+        filtered ? (
+          <Empty icon={ListChecks} title="Nada coincide con estos filtros" />
+        ) : done ? (
+          <Empty icon={ListChecks} title="Todavía no hay tareas hechas acá" />
+        ) : (
+          <Empty icon={PartyPopper} title="Nada pendiente. ¡Bien ahí!" />
+        )
       ) : null}
-      {error && !data ? <ErrorBox>{error.message}</ErrorBox> : null}
-      {!data && loading ? <Loading /> : null}
-      {data && !data.items.length ? (
-        done ? <Empty icon={ListChecks} title="Todavía no hay tareas hechas acá" /> : <Empty icon={PartyPopper} title="Nada pendiente. ¡Bien ahí!" />
+      {groups.length ? (
+        groupBy === 'none' ? (
+          <ItemList items={groups[0]!.items} snooze={!done} showScope={showScope} />
+        ) : (
+          <div className="flex flex-col gap-6" data-testid="task-groups">
+            {groups.map((g) => (
+              <section key={g.key} data-group={g.key}>
+                <SectionHead title={g.title} count={g.items.length} {...(g.tone ? { tone: g.tone } : {})}>
+                  {g.extra}
+                </SectionHead>
+                <ItemList items={g.items} snooze={!done} showScope={showScope} showProject={groupBy !== 'project'} />
+              </section>
+            ))}
+          </div>
+        )
       ) : null}
-      {data?.items.length ? <ItemList items={data.items} snooze={!done} showScope={scope === 'all'} /> : null}
-      {managerOpen ? (
-        <ProjectsManager
-          onClose={() => setManagerOpen(false)}
-          onArchived={(id) => {
-            if (prefs.projectId === id) setProjectId('');
-          }}
-        />
-      ) : null}
+      <LoadMoreFooter shown={paged.items?.length ?? 0} total={paged.total} hasMore={paged.hasMore} loading={paged.loadingMore} onMore={paged.loadMore} />
     </div>
   );
 }
 
-function NewProjectForm({ onCreated }: { onCreated: (p: Project) => void }) {
-  const { scope: globalScope, reloadProjects } = useApp();
-  const { toast, toastError } = useToast();
-  const [name, setName] = useState('');
-  const [scope, setScope] = useState<Scope>(globalScope === 'personal' ? 'personal' : 'work');
-  const [aliases, setAliases] = useState('');
-  const [busy, setBusy] = useState(false);
-  return (
-    <form
-      className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3 sm:flex-row sm:items-center"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        try {
-          const res = await api<{ project: Project }>('/projects', { method: 'POST', body: { name, scope, aliases: splitList(aliases) } });
-          await reloadProjects();
-          toast(`Proyecto “${res.project.name}” creado`);
-          onCreated(res.project);
-        } catch (err) {
-          toastError(err);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <input className="input sm:flex-1" placeholder="Nombre del proyecto" maxLength={100} required autoFocus aria-label="Nombre" value={name} onChange={(e) => setName(e.target.value)} />
-      <select className="input sm:w-36" aria-label="Ámbito" value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
-        <option value="work">Trabajo</option>
-        <option value="personal">Personal</option>
-      </select>
-      <input className="input sm:flex-1" placeholder="Alias (separados por coma)" aria-label="Alias" value={aliases} onChange={(e) => setAliases(e.target.value)} />
-      <Button type="submit" variant="primary" loading={busy}>
-        Crear
-      </Button>
-    </form>
-  );
-}
+/** Alias histórico (#pendientes). */
+export const Pendientes = Tareas;

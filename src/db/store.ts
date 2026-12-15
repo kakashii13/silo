@@ -5,8 +5,11 @@ import type {
   Correction,
   DashboardStats,
   DueReminder,
+  FacetValue,
   Item,
   ItemChunk,
+  ItemFacetFilter,
+  ItemFacets,
   ItemLink,
   ItemListFilter,
   ItemPatch,
@@ -17,6 +20,7 @@ import type {
   NewItem,
   NewItemChunk,
   Project,
+  ProjectItemCounts,
   ProjectPatch,
   RawCapture,
   Reminder,
@@ -338,31 +342,55 @@ export class PgStore implements Store {
   }
 
   async listItems(filter: ItemListFilter = {}): Promise<Item[]> {
-    const where: string[] = [];
-    const values: unknown[] = [];
-    const param = (v: unknown) => {
-      values.push(v);
-      return `$${values.length}`;
-    };
-    if (filter.status === 'active') where.push(`status IN ${ACTIVE_STATUSES}`);
-    else if (filter.status) where.push(`status = ${param(filter.status)}`);
-    else where.push(`status <> 'archived'`);
-    if (filter.scope) where.push(`scope = ${param(filter.scope)}`);
-    if (filter.kind) where.push(`kind = ${param(filter.kind)}`);
-    if (filter.projectId === 'none') where.push('project_id IS NULL');
-    else if (filter.projectId) where.push(`project_id = ${param(filter.projectId)}::uuid`);
-    const order =
-      filter.sort === 'recent'
-        ? 'created_at DESC, id'
-        : filter.status === 'done'
-        ? 'updated_at DESC'
-        : `COALESCE(due_at, remind_at) ASC NULLS LAST, priority = 'high' DESC, updated_at DESC`;
+    const { where, values, param } = buildItemWhere(filter);
     const limit = clampLimit(filter.limit, 50, 200);
+    const offset = clampOffset(filter.offset);
     const { rows } = await this.pool.query<Item>(
-      `SELECT ${ITEM_COLUMNS} FROM items WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${param(limit)}`,
+      `SELECT ${ITEM_COLUMNS} FROM items WHERE ${where} ORDER BY ${itemOrderBy(filter)} LIMIT ${param(limit)} OFFSET ${param(offset)}`,
       values,
     );
     return rows;
+  }
+
+  async countItems(filter: ItemListFilter = {}): Promise<number> {
+    const { where, values } = buildItemWhere(filter);
+    const { rows } = await this.pool.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM items WHERE ${where}`, values);
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async projectItemCounts(): Promise<Record<string, ProjectItemCounts>> {
+    const { rows } = await this.pool.query<{ key: string; open_tasks: number; knowledge: number; total_active: number }>(
+      `SELECT COALESCE(project_id::text, 'none') AS key,
+              COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES} AND kind IN ('task', 'reminder'))::int AS open_tasks,
+              COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES} AND kind IN ('note', 'doc', 'idea'))::int AS knowledge,
+              COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES})::int AS total_active
+         FROM items
+        WHERE status <> 'archived'
+        GROUP BY 1`,
+    );
+    const out: Record<string, ProjectItemCounts> = {};
+    for (const r of rows) {
+      out[r.key] = { openTasks: Number(r.open_tasks), knowledge: Number(r.knowledge), totalActive: Number(r.total_active) };
+    }
+    return out;
+  }
+
+  async listItemFacets(filter: ItemFacetFilter = {}): Promise<ItemFacets> {
+    const { where, values } = buildItemWhere({ ...filter, status: filter.status ?? 'active' }, true);
+    const facet = async (column: 'tags' | 'people', limit: number): Promise<FacetValue[]> => {
+      const { rows } = await this.pool.query<{ value: string; count: number }>(
+        `SELECT MIN(val) AS value, COUNT(*)::int AS count
+           FROM items, unnest(items.${column}) AS val
+          WHERE ${where} AND btrim(val) <> ''
+          GROUP BY LOWER(val)
+          ORDER BY COUNT(*) DESC, LOWER(MIN(val)) ASC
+          LIMIT ${limit}`,
+        values,
+      );
+      return rows.map((r) => ({ value: r.value, count: Number(r.count) }));
+    };
+    const [tags, people] = await Promise.all([facet('tags', 40), facet('people', 30)]);
+    return { tags, people };
   }
 
   async getStats(sinceDayStart: Date): Promise<DashboardStats> {
@@ -684,6 +712,65 @@ export class PgStore implements Store {
 export function clampLimit(limit: number | undefined, fallback = 50, max = 100): number {
   if (limit === undefined || !Number.isFinite(limit)) return fallback;
   return Math.min(max, Math.max(1, Math.trunc(limit)));
+}
+
+/** Acota el OFFSET de listados a 0..10 000. */
+export function clampOffset(offset: number | undefined): number {
+  if (offset === undefined || !Number.isFinite(offset)) return 0;
+  return Math.max(0, Math.min(10_000, Math.trunc(offset)));
+}
+
+/** Escapa los comodines de LIKE (barra invertida, % y _) para buscar el texto literal. */
+export function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * WHERE compartido por listItems/countItems/listItemFacets. Devuelve la cláusula y los valores
+ * posicionales; `param` permite seguir agregando valores (LIMIT/OFFSET).
+ */
+function buildItemWhere(filter: ItemListFilter, qualified = false) {
+  const values: unknown[] = [];
+  const param = (v: unknown) => {
+    values.push(v);
+    return `$${values.length}`;
+  };
+  const col = (name: string) => (qualified ? `items.${name}` : name);
+  const where: string[] = [];
+  if (filter.status === 'active') where.push(`${col('status')} IN ${ACTIVE_STATUSES}`);
+  else if (filter.status) where.push(`${col('status')} = ${param(filter.status)}`);
+  else where.push(`${col('status')} <> 'archived'`);
+  if (filter.scope) where.push(`${col('scope')} = ${param(filter.scope)}`);
+  if (filter.kind) where.push(`${col('kind')} = ${param(filter.kind)}`);
+  if (filter.kinds && filter.kinds.length > 0) where.push(`${col('kind')} = ANY(${param(filter.kinds)}::text[])`);
+  if (filter.priority) where.push(`${col('priority')} = ${param(filter.priority)}`);
+  if (filter.projectId === 'none') where.push(`${col('project_id')} IS NULL`);
+  else if (filter.projectId) where.push(`${col('project_id')} = ${param(filter.projectId)}::uuid`);
+  if (filter.tag) where.push(`EXISTS (SELECT 1 FROM unnest(${col('tags')}) AS t WHERE LOWER(t) = LOWER(${param(filter.tag)}))`);
+  if (filter.person) where.push(`EXISTS (SELECT 1 FROM unnest(${col('people')}) AS p WHERE LOWER(p) = LOWER(${param(filter.person)}))`);
+  const q = filter.q?.trim();
+  if (q) {
+    const pattern = param(`%${escapeLike(q)}%`);
+    where.push(`(${col('title')} ILIKE ${pattern} OR COALESCE(${col('summary')}, '') ILIKE ${pattern})`);
+  }
+  return { where: where.join(' AND '), values, param };
+}
+
+function itemOrderBy(filter: ItemListFilter): string {
+  switch (filter.sort) {
+    case 'recent':
+      return 'created_at DESC, id';
+    case 'updated':
+      return 'updated_at DESC, id';
+    case 'priority':
+      return `CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, COALESCE(due_at, remind_at) ASC NULLS LAST, updated_at DESC, id`;
+    case 'title':
+      return 'LOWER(title) ASC, id';
+    default:
+      return filter.status === 'done'
+        ? 'updated_at DESC, id'
+        : `COALESCE(due_at, remind_at) ASC NULLS LAST, priority = 'high' DESC, updated_at DESC, id`;
+  }
 }
 
 /** row_to_json devuelve fechas como string: las convertimos de nuevo a Date. */

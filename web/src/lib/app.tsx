@@ -1,9 +1,14 @@
-// Estado global de la app: auth, ámbito, proyectos, silencio, contadores y "versión" de datos.
+// Estado global de la app: auth, ámbito, proyectos (con conteos), silencio, contadores, modales y "versión" de datos.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, qs } from './api';
 import { setTimezone } from './format';
 import { storage } from './storage';
-import type { AuthStatus, Overview, Project, ScopeFilter } from './types';
+import type { AuthStatus, Kind, Overview, Project, ProjectItemCounts, ProjectsResponse, Scope, ScopeFilter } from './types';
+
+/** Valores iniciales del modal de creación directa. */
+export type CreateDefaults = { kind?: Kind; projectId?: string | null; scope?: Scope };
+
+export const EMPTY_COUNTS: ProjectItemCounts = { openTasks: 0, knowledge: 0, totalActive: 0 };
 
 export type AppApi = {
   auth: AuthStatus;
@@ -11,9 +16,15 @@ export type AppApi = {
   setScope: (s: ScopeFilter) => void;
   /** Parámetro `scope` para la API ('' = todo). */
   scopeParam: string;
+  /** Proyectos activos con `counts` (GET /projects?withCounts=true). */
   projects: Project[];
+  /** true cuando ya se cargó la lista de proyectos al menos una vez. */
+  projectsLoaded: boolean;
+  /** Conteos de ítems activos sin proyecto. */
+  unassignedCounts: ProjectItemCounts;
   reloadProjects: () => Promise<void>;
   projectName: (id: string | null | undefined) => string | null;
+  projectById: (id: string | null | undefined) => Project | null;
   mutedUntil: string | null;
   setMutedUntil: (v: string | null) => void;
   reviewCount: number | null;
@@ -25,6 +36,12 @@ export type AppApi = {
   applyOverview: (o: Overview) => void;
   captureOpen: boolean;
   setCaptureOpen: (v: boolean) => void;
+  /** Modal de creación directa (sin IA): null = cerrado. */
+  createDefaults: CreateDefaults | null;
+  openCreateModal: (defaults?: CreateDefaults) => void;
+  closeCreateModal: () => void;
+  projectsManagerOpen: boolean;
+  setProjectsManagerOpen: (v: boolean) => void;
   logout: () => Promise<void>;
 };
 
@@ -44,6 +61,10 @@ function readScope(): ScopeFilter {
 export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; onLogout: () => void; children: ReactNode }) {
   const [scope, setScopeState] = useState<ScopeFilter>(readScope);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [unassignedCounts, setUnassignedCounts] = useState<ProjectItemCounts>(EMPTY_COUNTS);
+  const [createDefaults, setCreateDefaults] = useState<CreateDefaults | null>(null);
+  const [projectsManagerOpen, setProjectsManagerOpen] = useState(false);
   const [mutedUntil, setMutedUntil] = useState<string | null>(null);
   const [reviewCount, setReviewCount] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
@@ -56,9 +77,14 @@ export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; on
   }, []);
 
   const reloadProjects = useCallback(async () => {
-    const data = await api<{ projects: Project[] }>('/projects');
+    const data = await api<ProjectsResponse>('/projects?withCounts=true');
     setProjects(data.projects);
+    setUnassignedCounts(data.unassignedCounts ?? EMPTY_COUNTS);
+    setProjectsLoaded(true);
   }, []);
+
+  const openCreateModal = useCallback((defaults: CreateDefaults = {}) => setCreateDefaults({ ...defaults }), []);
+  const closeCreateModal = useCallback(() => setCreateDefaults(null), []);
 
   const applyOverview = useCallback((o: Overview) => {
     setTimezone(o.timezone);
@@ -69,13 +95,15 @@ export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; on
   const refreshCounts = useCallback(() => {
     window.clearTimeout(countsTimer.current);
     countsTimer.current = window.setTimeout(async () => {
-      try {
-        applyOverview(await api<Overview>(`/overview${qs({})}`));
-      } catch {
-        /* best-effort */
-      }
+      // Contadores de revisión + conteos por proyecto del sidebar (best-effort, en paralelo).
+      await Promise.all([
+        api<Overview>(`/overview${qs({})}`)
+          .then(applyOverview)
+          .catch(() => undefined),
+        reloadProjects().catch(() => undefined),
+      ]);
     }, 350);
-  }, [applyOverview]);
+  }, [applyOverview, reloadProjects]);
 
   const bump = useCallback(() => {
     setVersion((v) => v + 1);
@@ -83,10 +111,13 @@ export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; on
   }, [refreshCounts]);
 
   useEffect(() => {
+    // Primera carga inmediata (sin debounce): sidebar con proyectos y badge de revisión.
     reloadProjects().catch(() => undefined);
-    refreshCounts();
+    api<Overview>(`/overview${qs({})}`)
+      .then(applyOverview)
+      .catch(() => undefined);
     return () => window.clearTimeout(countsTimer.current);
-  }, [reloadProjects, refreshCounts]);
+  }, [reloadProjects, applyOverview]);
 
   // Al volver a la pestaña, los ítems pueden haber cambiado desde Telegram.
   useEffect(() => {
@@ -112,8 +143,11 @@ export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; on
       setScope,
       scopeParam: scope === 'all' ? '' : scope,
       projects,
+      projectsLoaded,
+      unassignedCounts,
       reloadProjects,
       projectName: (id) => (id ? (projects.find((p) => p.id === id)?.name ?? null) : null),
+      projectById: (id) => (id ? (projects.find((p) => p.id === id) ?? null) : null),
       mutedUntil,
       setMutedUntil,
       reviewCount,
@@ -123,9 +157,34 @@ export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; on
       applyOverview,
       captureOpen,
       setCaptureOpen,
+      createDefaults,
+      openCreateModal,
+      closeCreateModal,
+      projectsManagerOpen,
+      setProjectsManagerOpen,
       logout,
     }),
-    [auth, scope, setScope, projects, reloadProjects, mutedUntil, reviewCount, version, bump, refreshCounts, applyOverview, captureOpen, logout],
+    [
+      auth,
+      scope,
+      setScope,
+      projects,
+      projectsLoaded,
+      unassignedCounts,
+      reloadProjects,
+      mutedUntil,
+      reviewCount,
+      version,
+      bump,
+      refreshCounts,
+      applyOverview,
+      captureOpen,
+      createDefaults,
+      openCreateModal,
+      closeCreateModal,
+      projectsManagerOpen,
+      logout,
+    ],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

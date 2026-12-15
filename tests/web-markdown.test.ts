@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractMarkdownHeadings, markdownCheckboxLines, safeHref, slugifyHeading, toggleMarkdownCheckbox } from '../web/src/lib/markdown.js';
+import { extractMarkdownHeadings, markdownCheckboxLines, plainPreview, safeHref, slugifyHeading, toggleMarkdownCheckbox } from '../web/src/lib/markdown.js';
 
 describe('extractMarkdownHeadings', () => {
   it('extrae h1–h3 con nivel, texto limpio, línea e IDs deterministas', () => {
@@ -95,5 +95,42 @@ describe('safeHref', () => {
     expect(safeHref('')).toBeNull();
     expect(safeHref(null)).toBeNull();
     expect(safeHref(undefined)).toBeNull();
+  });
+});
+
+describe('plainPreview', () => {
+  it('quita encabezados, énfasis, links, imágenes y código inline', () => {
+    const md = '## Plan de **lanzamiento**\n\nVer [la guía](https://example.com) y ![diagrama](x.png). Usar `pnpm build` con *calma* y ~~prisa~~.';
+    expect(plainPreview(md)).toBe('Plan de lanzamiento Ver la guía y diagrama. Usar pnpm build con calma y prisa.');
+  });
+
+  it('omite bloques de código cercados, separadores de tabla y pipes', () => {
+    const md = ['Intro', '```ts', 'const secreto = 1;', '```', '| Col A | Col B |', '|---|:---:|', '| uno | dos |', '---', 'Fin'].join('\n');
+    const out = plainPreview(md);
+    expect(out).toBe('Intro Col A Col B uno dos Fin');
+    expect(out).not.toMatch(/[|`#]|secreto|---/);
+  });
+
+  it('quita marcadores de lista, checklist, citas y colapsa espacios', () => {
+    const md = '- [ ] comprar pan\n- [x] llamar\n* item\n1. primero\n2) segundo\n> cita   con    espacios';
+    expect(plainPreview(md)).toBe('comprar pan llamar item primero segundo cita con espacios');
+  });
+
+  it('no rompe snake_case y conserva énfasis con guiones bajos', () => {
+    expect(plainPreview('usar mi_variable_larga y __negrita__ o _itálica_')).toBe('usar mi_variable_larga y negrita o itálica');
+  });
+
+  it('recorta limpio con … sin cortar palabras', () => {
+    const out = plainPreview('palabra '.repeat(50), 40);
+    expect(out.length).toBeLessThanOrEqual(40);
+    expect(out.endsWith('palabra…')).toBe(true);
+    expect(plainPreview('corto', 40)).toBe('corto');
+  });
+
+  it('tolera vacío / null / sólo sintaxis', () => {
+    expect(plainPreview(null)).toBe('');
+    expect(plainPreview(undefined)).toBe('');
+    expect(plainPreview('')).toBe('');
+    expect(plainPreview('```\ncodigo\n```\n|---|---|\n## ')).toBe('');
   });
 });

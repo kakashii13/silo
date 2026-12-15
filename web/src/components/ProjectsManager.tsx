@@ -1,5 +1,5 @@
 // Gestión de proyectos (drawer): editar nombre/ámbito/alias/descripción, archivar/reactivar con Deshacer.
-import { Archive, FolderKanban, Pencil, RotateCcw, X } from 'lucide-react';
+import { Archive, FolderKanban, FolderPlus, Pencil, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/app';
@@ -15,6 +15,7 @@ export function ProjectsManager({ onClose, onArchived }: { onClose: () => void; 
   const [error, setError] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
 
   const refresh = useCallback(async () => {
@@ -83,6 +84,21 @@ export function ProjectsManager({ onClose, onArchived }: { onClose: () => void; 
           <IconButton icon={X} label="Cerrar (Esc)" onClick={onClose} />
         </header>
         <div className="flex-1 overflow-y-auto p-4">
+          <div className="mb-4">
+            {creating ? (
+              <NewProjectForm
+                onCancel={() => setCreating(false)}
+                onCreated={async () => {
+                  setCreating(false);
+                  await refresh();
+                }}
+              />
+            ) : (
+              <Button size="sm" icon={FolderPlus} onClick={() => setCreating(true)}>
+                Nuevo proyecto
+              </Button>
+            )}
+          </div>
           <label className="mb-4 flex items-center gap-2 text-sm text-fg-2">
             <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} className="size-4 accent-[var(--accent)]" />
             Mostrar archivados{archivedCount ? ` (${archivedCount})` : ''}
@@ -204,6 +220,57 @@ function ProjectEditForm({ project, onCancel, onSave }: { project: Project; onCa
         </Button>
         <Button size="sm" variant="primary" type="submit" loading={busy}>
           Guardar
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function NewProjectForm({ onCreated, onCancel }: { onCreated: (p: Project) => void | Promise<void>; onCancel: () => void }) {
+  const { scope: globalScope, reloadProjects } = useApp();
+  const { toast, toastError } = useToast();
+  const [name, setName] = useState('');
+  const [scope, setScope] = useState<Scope>(globalScope === 'personal' ? 'personal' : 'work');
+  const [aliases, setAliases] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        try {
+          const res = await api<{ project: Project }>('/projects', { method: 'POST', body: { name, scope, aliases: splitList(aliases) } });
+          await reloadProjects();
+          toast(`Proyecto “${res.project.name}” creado`);
+          await onCreated(res.project);
+        } catch (err) {
+          toastError(err);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="grid grid-cols-[1fr_auto] gap-2">
+        <Field label="Nombre">
+          <input className="input" placeholder="Nombre del proyecto" maxLength={100} required autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field label="Ámbito">
+          <select className="input w-32" value={scope} onChange={(e) => setScope(e.target.value as Scope)}>
+            <option value="work">Trabajo</option>
+            <option value="personal">Personal</option>
+          </select>
+        </Field>
+      </div>
+      <Field label="Alias (separados por coma)">
+        <input className="input" placeholder="alias1, alias2" value={aliases} onChange={(e) => setAliases(e.target.value)} />
+      </Field>
+      <div className="flex justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancelar
+        </Button>
+        <Button size="sm" type="submit" variant="primary" loading={busy}>
+          Crear
         </Button>
       </div>
     </form>

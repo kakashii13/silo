@@ -220,15 +220,38 @@ export type NewCapture = {
   forwarded_meta: CaptureMeta;
 };
 
+export const ITEM_SORTS = ['due', 'recent', 'updated', 'priority', 'title'] as const;
+export type ItemSort = (typeof ITEM_SORTS)[number];
+
 export type ItemListFilter = {
   scope?: Scope;
   kind?: Kind;
+  /** Varios tipos a la vez (se combina con `kind` si ambos vienen). */
+  kinds?: Kind[];
   status?: ItemStatus | 'active';
+  priority?: Priority;
   projectId?: string | 'none';
+  /** Etiqueta exacta (sin distinguir mayúsculas). */
+  tag?: string;
+  /** Persona exacta (sin distinguir mayúsculas). */
+  person?: string;
+  /** Texto libre sobre título y resumen (ILIKE). */
+  q?: string;
   limit?: number;
-  /** 'recent' ordena por creación descendente (vista Recientes). */
-  sort?: 'due' | 'recent';
+  offset?: number;
+  /**
+   * 'due' (default): fecha asc; 'recent': creación desc; 'updated': última edición desc;
+   * 'priority': alta→baja y luego fecha; 'title': alfabético.
+   */
+  sort?: ItemSort;
 };
+
+/** Conteos de ítems activos de un proyecto (o de los ítems sin proyecto). */
+export type ProjectItemCounts = { openTasks: number; knowledge: number; totalActive: number };
+
+export type FacetValue = { value: string; count: number };
+export type ItemFacets = { tags: FacetValue[]; people: FacetValue[] };
+export type ItemFacetFilter = Pick<ItemListFilter, 'scope' | 'projectId' | 'kinds' | 'status'>;
 
 export type DashboardStats = {
   openTasks: number;
@@ -278,6 +301,12 @@ export interface Store {
   listNeedsReview(limit?: number): Promise<Item[]>;
   countNeedsReview(since?: Date): Promise<number>;
   listItems(filter?: ItemListFilter): Promise<Item[]>;
+  /** Total de ítems que cumplen el filtro (ignora limit/offset/sort). */
+  countItems(filter?: ItemListFilter): Promise<number>;
+  /** Conteos de ítems activos por project_id (clave 'none' para ítems sin proyecto). */
+  projectItemCounts(): Promise<Record<string, ProjectItemCounts>>;
+  /** Etiquetas (top 40) y personas (top 30) más frecuentes entre los ítems filtrados. */
+  listItemFacets(filter?: ItemFacetFilter): Promise<ItemFacets>;
   getStats(sinceDayStart: Date): Promise<DashboardStats>;
 
   // Búsqueda

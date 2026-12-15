@@ -9,8 +9,11 @@ import type {
   Correction,
   DashboardStats,
   DueReminder,
+  FacetValue,
   Item,
   ItemChunk,
+  ItemFacetFilter,
+  ItemFacets,
   ItemLink,
   ItemListFilter,
   ItemPatch,
@@ -21,6 +24,7 @@ import type {
   NewItem,
   NewItemChunk,
   Project,
+  ProjectItemCounts,
   ProjectPatch,
   RawCapture,
   Reminder,
@@ -219,33 +223,88 @@ export class FakeStore implements Store {
   async countNeedsReview(since?: Date) {
     return [...this.items.values()].filter((i) => i.status === 'needs_review' && (!since || i.created_at >= since)).length;
   }
+  private matchItem(i: Item, filter: ItemListFilter): boolean {
+    if (filter.status === 'active') {
+      if (i.status !== 'open' && i.status !== 'needs_review') return false;
+    } else if (filter.status) {
+      if (i.status !== filter.status) return false;
+    } else if (i.status === 'archived') return false;
+    if (filter.scope && i.scope !== filter.scope) return false;
+    if (filter.kind && i.kind !== filter.kind) return false;
+    if (filter.kinds && filter.kinds.length > 0 && !filter.kinds.includes(i.kind)) return false;
+    if (filter.priority && i.priority !== filter.priority) return false;
+    if (filter.projectId === 'none' && i.project_id !== null) return false;
+    if (filter.projectId && filter.projectId !== 'none' && i.project_id !== filter.projectId) return false;
+    const tag = filter.tag?.toLowerCase();
+    if (tag && !i.tags.some((t) => t.toLowerCase() === tag)) return false;
+    const person = filter.person?.toLowerCase();
+    if (person && !i.people.some((p) => p.toLowerCase() === person)) return false;
+    const q = filter.q?.trim().toLowerCase();
+    if (q && !i.title.toLowerCase().includes(q) && !(i.summary ?? '').toLowerCase().includes(q)) return false;
+    return true;
+  }
   async listItems(filter: ItemListFilter = {}): Promise<Item[]> {
     const limit = filter.limit === undefined ? 50 : Math.min(200, Math.max(1, Math.trunc(filter.limit)));
+    const offset = filter.offset === undefined ? 0 : Math.max(0, Math.min(10_000, Math.trunc(filter.offset)));
     const rank = (i: Item) => (i.due_at ?? i.remind_at)?.getTime() ?? Number.POSITIVE_INFINITY;
+    const prio = (i: Item) => (i.priority === 'high' ? 0 : i.priority === 'normal' ? 1 : 2);
+    const byId = (a: Item, b: Item) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const cmp = (a: Item, b: Item): number => {
+      switch (filter.sort) {
+        case 'recent':
+          return b.created_at.getTime() - a.created_at.getTime() || byId(a, b);
+        case 'updated':
+          return b.updated_at.getTime() - a.updated_at.getTime() || byId(a, b);
+        case 'priority':
+          return prio(a) - prio(b) || rank(a) - rank(b) || b.updated_at.getTime() - a.updated_at.getTime() || byId(a, b);
+        case 'title':
+          return a.title.toLowerCase().localeCompare(b.title.toLowerCase()) || byId(a, b);
+        default:
+          return filter.status === 'done'
+            ? b.updated_at.getTime() - a.updated_at.getTime() || byId(a, b)
+            : rank(a) - rank(b) ||
+                Number(b.priority === 'high') - Number(a.priority === 'high') ||
+                b.updated_at.getTime() - a.updated_at.getTime() ||
+                byId(a, b);
+      }
+    };
     return [...this.items.values()]
-      .filter((i) => {
-        if (filter.status === 'active') {
-          if (i.status !== 'open' && i.status !== 'needs_review') return false;
-        } else if (filter.status) {
-          if (i.status !== filter.status) return false;
-        } else if (i.status === 'archived') return false;
-        if (filter.scope && i.scope !== filter.scope) return false;
-        if (filter.kind && i.kind !== filter.kind) return false;
-        if (filter.projectId === 'none' && i.project_id !== null) return false;
-        if (filter.projectId && filter.projectId !== 'none' && i.project_id !== filter.projectId) return false;
-        return true;
-      })
-      .sort((a, b) =>
-        filter.sort === 'recent'
-          ? b.created_at.getTime() - a.created_at.getTime()
-          : filter.status === 'done'
-          ? b.updated_at.getTime() - a.updated_at.getTime()
-          : rank(a) - rank(b) ||
-            Number(b.priority === 'high') - Number(a.priority === 'high') ||
-            b.updated_at.getTime() - a.updated_at.getTime(),
-      )
-      .slice(0, limit)
+      .filter((i) => this.matchItem(i, filter))
+      .sort(cmp)
+      .slice(offset, offset + limit)
       .map((i) => ({ ...i }));
+  }
+  async countItems(filter: ItemListFilter = {}): Promise<number> {
+    return [...this.items.values()].filter((i) => this.matchItem(i, filter)).length;
+  }
+  async projectItemCounts(): Promise<Record<string, ProjectItemCounts>> {
+    const out: Record<string, ProjectItemCounts> = {};
+    for (const i of this.items.values()) {
+      if (i.status !== 'open' && i.status !== 'needs_review') continue;
+      const key = i.project_id ?? 'none';
+      const c = (out[key] ??= { openTasks: 0, knowledge: 0, totalActive: 0 });
+      c.totalActive += 1;
+      if (i.kind === 'task' || i.kind === 'reminder') c.openTasks += 1;
+      else c.knowledge += 1;
+    }
+    return out;
+  }
+  async listItemFacets(filter: ItemFacetFilter = {}): Promise<ItemFacets> {
+    const items = [...this.items.values()].filter((i) => this.matchItem(i, { ...filter, status: filter.status ?? 'active' }));
+    const facet = (values: string[], limit: number): FacetValue[] => {
+      const counts = new Map<string, FacetValue>();
+      for (const v of values) {
+        if (!v.trim()) continue;
+        const key = v.toLowerCase();
+        const prev = counts.get(key);
+        if (prev) prev.count += 1;
+        else counts.set(key, { value: v, count: 1 });
+      }
+      return [...counts.values()]
+        .sort((a, b) => b.count - a.count || a.value.toLowerCase().localeCompare(b.value.toLowerCase()))
+        .slice(0, limit);
+    };
+    return { tags: facet(items.flatMap((i) => i.tags), 40), people: facet(items.flatMap((i) => i.people), 30) };
   }
   async getStats(sinceDayStart: Date): Promise<DashboardStats> {
     const all = [...this.items.values()];

@@ -685,7 +685,8 @@ class GraphEngine {
 // Componente React
 // ---------------------------------------------------------------------------
 
-export default function KnowledgeGraph({ scope }: { scope: string }) {
+/** `lockedProjectId`: el mapa queda fijo en ese proyecto (Hub de proyecto) y se oculta el selector. */
+export default function KnowledgeGraph({ scope, lockedProjectId }: { scope: string; lockedProjectId?: string }) {
   const { toastError } = useToast();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -693,7 +694,8 @@ export default function KnowledgeGraph({ scope }: { scope: string }) {
   const [data, setData] = useState<GraphData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [projectId, setProjectId] = useState(prefs.projectId);
+  const [selectedProjectId, setProjectId] = useState(prefs.projectId);
+  const projectId = lockedProjectId ?? selectedProjectId;
   const [includeDone, setIncludeDone] = useState(prefs.includeDone);
   const [groups, setGroups] = useState({ ...prefs.groups });
   const [query, setQuery] = useState('');
@@ -716,7 +718,7 @@ export default function KnowledgeGraph({ scope }: { scope: string }) {
     api<GraphData>(`/graph${qs({ scope, projectId, includeDone: includeDone ? 'true' : '', limit: 150 })}`)
       .then((g) => {
         if (!alive) return;
-        if (projectId && !g.projects.some((p) => p.id === projectId)) {
+        if (!lockedProjectId && projectId && !g.projects.some((p) => p.id === projectId)) {
           prefs.projectId = '';
           setProjectId('');
         }
@@ -732,7 +734,7 @@ export default function KnowledgeGraph({ scope }: { scope: string }) {
     return () => {
       alive = false;
     };
-  }, [scope, projectId, includeDone, toastError]);
+  }, [scope, projectId, lockedProjectId, includeDone, toastError]);
 
   const showCanvas = Boolean(data && data.nodes.length >= 2);
 
@@ -752,6 +754,7 @@ export default function KnowledgeGraph({ scope }: { scope: string }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
+        {lockedProjectId ? null : (
         <select
           className="input h-8 w-auto max-w-[14rem] py-0 text-[0.82rem]"
           aria-label="Proyecto"
@@ -771,6 +774,7 @@ export default function KnowledgeGraph({ scope }: { scope: string }) {
             </option>
           ))}
         </select>
+        )}
         <div className="scroll-x">
           {EDGE_GROUPS.map(([key, label]) => (
             <Pill key={key} active={groups[key]} onClick={() => onGroup(key)}>

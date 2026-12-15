@@ -69,6 +69,20 @@ export function toLocalInput(iso: string | null | undefined): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
+/** Fecha corta para listas: "hoy", "ayer", "12 dic" o "12 dic 2025". */
+export function formatDay(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const diff = dayDiff(d);
+  if (diff === 0) return 'hoy';
+  if (diff === -1) return 'ayer';
+  if (diff === 1) return 'mañana';
+  const sameYear = partsOf(d).year === partsOf(new Date()).year;
+  return new Intl.DateTimeFormat('es-AR', { timeZone: timezone, day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })
+    .format(d)
+    .replace('.', '');
+}
+
 export const itemDate = (item: Pick<Item, 'due_at' | 'remind_at'>): string | null => item.due_at || item.remind_at || null;
 
 export function truncate(s: string, n: number): string {

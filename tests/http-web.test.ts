@@ -159,6 +159,194 @@ describe('Web App · modo token', () => {
     expect((await app.request('/api/items?projectId=not-a-uuid', authed())).status).toBe(400);
   });
 
+  it('items: filtros combinables (kinds, priority, tag, person, q) y orden updated/priority/title', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const project = await store.createProject({ scope: 'work', name: 'Proyecto Alfa', slug: 'proyecto-alfa', aliases: [] });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'beta tarea', priority: 'low', tags: ['urgente'], people: ['Ana'] });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'Alfa tarea', priority: 'high', tags: ['Urgente', 'x'], project_id: project.id });
+    await store.insertItem({ scope: 'personal', kind: 'note', status: 'open', title: 'Gamma nota', summary: 'resumen con 100% de algo', people: ['ana'] });
+    await store.insertItem({ scope: 'personal', kind: 'idea', status: 'open', title: 'Delta idea', priority: 'high' });
+    await store.insertItem({ scope: 'personal', kind: 'doc', status: 'archived', title: 'Archivado urgente', tags: ['urgente'] });
+    type Page = { items: Array<{ title: string }>; total: number; hasMore: boolean; nextOffset: number | null };
+    const get = async (q: string) => (await (await app.request(`/api/items${q}`, authed())).json()) as Page;
+    const titles = async (q: string) => (await get(q)).items.map((i) => i.title);
+
+    expect(await titles('?kinds=note,idea&sort=title')).toEqual(['Delta idea', 'Gamma nota']);
+    expect(await titles('?priority=high&sort=title')).toEqual(['Alfa tarea', 'Delta idea']);
+    expect(await titles('?tag=URGENTE&sort=title')).toEqual(['Alfa tarea', 'beta tarea']);
+    expect(await titles('?person=ANA&sort=title')).toEqual(['beta tarea', 'Gamma nota']);
+    expect(await titles('?q=tarea&sort=title')).toEqual(['Alfa tarea', 'beta tarea']);
+    expect(await titles('?q=100%25')).toEqual(['Gamma nota']);
+    expect(await titles('?q=_')).toEqual([]);
+    expect(await titles(`?projectId=${project.id}&kinds=task`)).toEqual(['Alfa tarea']);
+    expect(await titles('?sort=title')).toEqual(['Alfa tarea', 'beta tarea', 'Delta idea', 'Gamma nota']);
+    expect((await titles('?sort=priority')).slice(0, 2).sort()).toEqual(['Alfa tarea', 'Delta idea']);
+    expect((await titles('?sort=priority')).at(-1)).toBe('beta tarea');
+    // updated: la última editada primero
+    const first = (await (await app.request('/api/items?q=beta', authed())).json()) as { items: Array<{ id: string }> };
+    await store.updateItem(first.items[0]!.id, { summary: 'editada' });
+    expect((await titles('?sort=updated'))[0]).toBe('beta tarea');
+
+    expect((await app.request('/api/items?kinds=task,bogus', authed())).status).toBe(400);
+    expect((await app.request('/api/items?sort=random', authed())).status).toBe(400);
+    expect((await app.request('/api/items?priority=urgent', authed())).status).toBe(400);
+    expect((await app.request(`/api/items?q=${'a'.repeat(201)}`, authed())).status).toBe(400);
+    expect((await app.request('/api/items?offset=-1', authed())).status).toBe(400);
+    expect((await app.request('/api/items?offset=10001', authed())).status).toBe(400);
+    expect((await app.request('/api/items?limit=101', authed())).status).toBe(400);
+  });
+
+  it('items: paginación (limit, offset, total, hasMore, nextOffset) y vistas biblioteca / tareas', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    for (let n = 1; n <= 7; n++) {
+      await store.insertItem({ scope: 'personal', kind: n % 2 ? 'note' : 'doc', status: 'open', title: `Nota ${n}`, created_at: new Date(Date.UTC(2026, 10, n)) });
+    }
+    await store.insertItem({ scope: 'personal', kind: 'idea', status: 'needs_review', title: 'Idea por revisar', created_at: new Date(Date.UTC(2026, 10, 20)) });
+    await store.insertItem({ scope: 'personal', kind: 'note', status: 'done', title: 'Nota hecha' });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'Tarea A', due_at: new Date('2026-12-16T12:00:00Z') });
+    await store.insertItem({ scope: 'work', kind: 'reminder', status: 'open', title: 'Recordatorio B', remind_at: new Date('2026-12-15T20:00:00Z') });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'done', title: 'Tarea hecha' });
+    type Page = { items: Array<{ title: string }>; total: number; hasMore: boolean; nextOffset: number | null };
+    const get = async (q: string) => (await (await app.request(`/api/items${q}`, authed())).json()) as Page;
+
+    const p1 = await get('?view=biblioteca&limit=3');
+    expect(p1.total).toBe(8);
+    expect(p1.items.map((i) => i.title)).toEqual(['Idea por revisar', 'Nota 7', 'Nota 6']);
+    expect(p1.hasMore).toBe(true);
+    expect(p1.nextOffset).toBe(3);
+    const p3 = await get('?view=biblioteca&limit=3&offset=6');
+    expect(p3.items.map((i) => i.title)).toEqual(['Nota 2', 'Nota 1']);
+    expect(p3.hasMore).toBe(false);
+    expect(p3.nextOffset).toBeNull();
+    expect((await get('?view=biblioteca&kinds=doc')).total).toBe(3);
+    expect((await get('?view=biblioteca&status=done')).items.map((i) => i.title)).toEqual(['Nota hecha']);
+    expect((await get('?view=biblioteca&sort=title&limit=2')).items.map((i) => i.title)).toEqual(['Idea por revisar', 'Nota 1']);
+
+    const tareas = await get('?view=tareas');
+    expect(tareas.items.map((i) => i.title)).toEqual(['Recordatorio B', 'Tarea A']);
+    expect(tareas).toMatchObject({ total: 2, hasMore: false, nextOffset: null });
+    expect((await get('?view=pendientes')).items.map((i) => i.title)).toEqual(['Recordatorio B', 'Tarea A']);
+    expect((await get('?view=tareas&status=done')).items.map((i) => i.title)).toEqual(['Tarea hecha']);
+    expect((await get('?view=tareas&kind=reminder')).items.map((i) => i.title)).toEqual(['Recordatorio B']);
+    const page = await get('?view=tareas&limit=1');
+    expect(page).toMatchObject({ total: 2, hasMore: true, nextOffset: 1 });
+
+    // Todas las variantes devuelven total/hasMore/nextOffset.
+    for (const view of ['hoy', 'revisar', 'recientes']) {
+      const body = await get(`?view=${view}`);
+      expect(typeof body.total, view).toBe('number');
+      expect(typeof body.hasMore, view).toBe('boolean');
+      expect('nextOffset' in body, view).toBe(true);
+    }
+    expect((await get('?view=hoy')).items.map((i) => i.title)).toEqual(['Recordatorio B']);
+    expect((await get('?view=revisar')).total).toBe(1);
+  });
+
+  it('proyectos: withCounts agrega conteos por proyecto y unassignedCounts', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const a = await store.createProject({ scope: 'work', name: 'Proyecto Uno', slug: 'proyecto-uno', aliases: [] });
+    const b = await store.createProject({ scope: 'personal', name: 'Proyecto Dos', slug: 'proyecto-dos', aliases: [] });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 't1', project_id: a.id });
+    await store.insertItem({ scope: 'work', kind: 'reminder', status: 'needs_review', title: 'r1', project_id: a.id });
+    await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'n1', project_id: a.id });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'done', title: 'hecha', project_id: a.id });
+    await store.insertItem({ scope: 'work', kind: 'doc', status: 'archived', title: 'arch', project_id: a.id });
+    await store.insertItem({ scope: 'personal', kind: 'idea', status: 'open', title: 'suelta' });
+    await store.insertItem({ scope: 'personal', kind: 'task', status: 'open', title: 'suelta 2' });
+
+    const plain = (await (await app.request('/api/projects', authed())).json()) as Record<string, unknown>;
+    expect(plain).not.toHaveProperty('unassignedCounts');
+    expect((plain.projects as Array<Record<string, unknown>>)[0]).not.toHaveProperty('counts');
+
+    const res = await app.request('/api/projects?withCounts=true', authed());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      projects: Array<{ id: string; counts: { openTasks: number; knowledge: number; totalActive: number } }>;
+      unassignedCounts: { openTasks: number; knowledge: number; totalActive: number };
+    };
+    expect(body.projects.find((p) => p.id === a.id)?.counts).toEqual({ openTasks: 2, knowledge: 1, totalActive: 3 });
+    expect(body.projects.find((p) => p.id === b.id)?.counts).toEqual({ openTasks: 0, knowledge: 0, totalActive: 0 });
+    expect(body.unassignedCounts).toEqual({ openTasks: 1, knowledge: 1, totalActive: 2 });
+    expect((await app.request('/api/projects?withCounts=true')).status).toBe(401);
+  });
+
+  it('facets: etiquetas y personas por frecuencia, filtrables por tipo y proyecto', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const project = await store.createProject({ scope: 'work', name: 'Proyecto Uno', slug: 'proyecto-uno', aliases: [] });
+    await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'a', tags: ['zeta', 'alfa'], people: ['Ana'], project_id: project.id });
+    await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'b', tags: ['zeta', 'beta'], people: ['ana', 'Beto'] });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'c', tags: ['zeta', 'tarea'], people: ['Beto'] });
+    await store.insertItem({ scope: 'work', kind: 'note', status: 'archived', title: 'd', tags: ['oculta'] });
+    type Facets = { tags: Array<{ value: string; count: number }>; people: Array<{ value: string; count: number }> };
+    const get = async (q: string) => (await (await app.request(`/api/facets${q}`, authed())).json()) as Facets;
+
+    const all = await get('');
+    expect(all.tags).toEqual([
+      { value: 'zeta', count: 3 },
+      { value: 'alfa', count: 1 },
+      { value: 'beta', count: 1 },
+      { value: 'tarea', count: 1 },
+    ]);
+    expect(all.people.map((p) => [p.value.toLowerCase(), p.count])).toEqual([
+      ['ana', 2],
+      ['beto', 2],
+    ]);
+    const notes = await get('?kinds=note,doc,idea');
+    expect(notes.tags.map((t) => t.value)).toEqual(['zeta', 'alfa', 'beta']);
+    expect((await get(`?projectId=${project.id}`)).tags.map((t) => t.value)).toEqual(['alfa', 'zeta']);
+    expect((await get('?status=archived')).tags.map((t) => t.value)).toEqual(['oculta']);
+    expect((await app.request('/api/facets?kinds=nope', authed())).status).toBe(400);
+    expect((await app.request('/api/facets')).status).toBe(401);
+  });
+
+  it('POST /items: creación directa sin IA, herencia de ámbito, recordatorio, validaciones y CSRF', async () => {
+    const { app, store, ai } = setup({ mode: 'token', token: TOKEN });
+    const project = await store.createProject({ scope: 'work', name: 'Proyecto Uno', slug: 'proyecto-uno', aliases: [] });
+    const post = (body: unknown, extra: Record<string, string> = {}) => app.request('/api/items', authed(json('POST', body), extra));
+
+    let res = await post({ title: '  Nota directa  ', body_md: '## Título\n\nCuerpo largo', tags: ['#Ideas', 'ideas', ' Web '], people: ['Ana', 'Ana'] });
+    expect(res.status).toBe(201);
+    const note = ((await res.json()) as { item: Record<string, unknown> }).item;
+    expect(note).toMatchObject({ title: 'Nota directa', kind: 'note', scope: 'personal', status: 'open', priority: 'normal', project_id: null });
+    expect(note.tags).toEqual(['ideas', 'web']);
+    expect(note.people).toEqual(['Ana']);
+    expect(ai.classifyCalls).toHaveLength(0);
+    await vi.waitFor(() => expect(store.embeddings.has(note.id as string)).toBe(true));
+    await vi.waitFor(() => expect(store.replaceChunksCalls.some((c) => c.itemId === note.id)).toBe(true));
+
+    res = await post({ title: 'Tarea de proyecto', kind: 'task', project_id: project.id, due_at: '2026-12-16T09:00', priority: 'high' });
+    expect(res.status).toBe(201);
+    const task = ((await res.json()) as { item: { id: string; scope: string; due_at: string; remind_at: string; priority: string } }).item;
+    expect(task.scope).toBe('work');
+    expect(task.priority).toBe('high');
+    expect(task.due_at).toBe('2026-12-16T12:00:00.000Z');
+    expect(task.remind_at).toBe(task.due_at);
+    expect(store.activeReminders(task.id)).toHaveLength(1);
+
+    res = await post({ title: 'Personal en proyecto de trabajo', project_id: project.id, scope: 'personal' });
+    expect(((await res.json()) as { item: { scope: string } }).item.scope).toBe('personal');
+
+    res = await post({ title: 'Nota con fecha', kind: 'note', due_at: '2026-12-16T09:00' });
+    const dated = ((await res.json()) as { item: { id: string; remind_at: string | null } }).item;
+    expect(dated.remind_at).toBeNull();
+
+    expect((await post({ title: '' })).status).toBe(400);
+    expect((await post({ kind: 'task' })).status).toBe(400);
+    expect((await post({ title: 'x', kind: 'evento' })).status).toBe(400);
+    expect((await post({ title: 'x', status: 'done' })).status).toBe(400);
+    expect((await post({ title: 'x', extra: true })).status).toBe(400);
+    expect((await post({ title: 'x', due_at: 'mañana a la tarde' })).status).toBe(400);
+    expect((await post({ title: 'x', project_id: 'no-uuid' })).status).toBe(400);
+    const missing = await post({ title: 'x', project_id: '00000000-0000-4000-8000-000000000000' });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({ error: 'Proyecto inexistente' });
+    const before = store.items.size;
+    const csrf = await app.request('/api/items', { method: 'POST', body: JSON.stringify({ title: 'x' }), headers: { cookie: COOKIE, 'Content-Type': 'application/json' } });
+    expect(csrf.status).toBe(403);
+    expect((await app.request('/api/items', { method: 'POST', body: JSON.stringify({ title: 'x' }), headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' } })).status).toBe(401);
+    expect(store.items.size).toBe(before);
+  });
+
   it('detalle de ítem: 400 con id inválido, 404 inexistente, adjuntos sin rutas internas', async () => {
     const { app, store } = setup({ mode: 'token', token: TOKEN });
     const cap = await store.createCapture({ source: 'telegram', external_message_ids: [], raw_text: 'x', forwarded_meta: { overrides: { isPrivate: true } } }, [

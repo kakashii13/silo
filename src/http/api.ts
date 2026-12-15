@@ -9,6 +9,7 @@ import type { AiService } from '../ai/service.js';
 import { slugify } from '../bot/commands.js';
 import { buildGcalUrl, itemDate } from '../bot/format.js';
 import {
+  ITEM_SORTS,
   ITEM_STATUSES,
   KINDS,
   LINK_RELATIONS,
@@ -16,8 +17,11 @@ import {
   SCOPES,
   type Item,
   type ItemListFilter,
+  type Kind,
   type ItemPatch,
   type NewAttachment,
+  type NewItem,
+  type ProjectItemCounts,
   type ProjectPatch,
   type Scope,
   type Store,
@@ -25,7 +29,8 @@ import {
 import { extractUrls, parseShortcuts } from '../ingest/shortcuts.js';
 import type { Messenger } from '../messenger.js';
 import { applyItemChange, refreshReceipt, type CorrectionDeps } from '../pipeline/corrections.js';
-import { indexItemChunks } from '../pipeline/process-capture.js';
+import { embeddingText, indexItemChunks } from '../pipeline/process-capture.js';
+import { syncReminder } from '../pipeline/reminders.js';
 import { getMutedUntil, MUTED_UNTIL_KEY } from '../reminders/dispatcher.js';
 import { buildKnowledgeGraph, buildRelatedItems, type RelatedItem } from '../search/graph.js';
 import { hybridSearch } from '../search/hybrid.js';
@@ -48,7 +53,10 @@ type Env = { Variables: { identity: AuthIdentity } };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (v: string | undefined): v is string => Boolean(v && UUID_RE.test(v));
 
-const VIEWS = ['hoy', 'pendientes', 'revisar', 'recientes'] as const;
+const VIEWS = ['hoy', 'pendientes', 'tareas', 'biblioteca', 'revisar', 'recientes'] as const;
+const TASK_KINDS: Kind[] = ['task', 'reminder'];
+const KNOWLEDGE_KINDS: Kind[] = ['note', 'doc', 'idea'];
+const EMPTY_COUNTS: ProjectItemCounts = { openTasks: 0, knowledge: 0, totalActive: 0 };
 const quickDate = z.enum(QUICK_DATE_OPTIONS as unknown as [QuickDateOption, ...QuickDateOption[]]);
 const nullableDate = z.string().trim().max(40).nullable();
 const stringList = z.array(z.string().trim().max(80)).max(30);
@@ -85,14 +93,54 @@ const patchSchema = z
   .partial()
   .strict();
 
+/** "task,reminder" → ['task', 'reminder'] (sin duplicados; vacío = sin filtro). */
+const kindList = z
+  .string()
+  .max(100)
+  .transform((v) => [...new Set(v.split(',').map((k) => k.trim()).filter(Boolean))])
+  .pipe(z.array(z.enum(KINDS)).max(KINDS.length));
+const projectIdParam = z.union([z.literal('none'), z.string().regex(UUID_RE)]);
+const itemStatusParam = z.enum([...ITEM_STATUSES, 'active']);
+
 const listQuerySchema = z.object({
   view: z.enum(VIEWS).optional(),
   scope: z.enum(SCOPES).optional(),
   kind: z.enum(KINDS).optional(),
-  status: z.enum([...ITEM_STATUSES, 'active']).optional(),
-  projectId: z.union([z.literal('none'), z.string().regex(UUID_RE)]).optional(),
+  kinds: kindList.optional(),
+  status: itemStatusParam.optional(),
+  priority: z.enum(PRIORITIES).optional(),
+  projectId: projectIdParam.optional(),
+  tag: z.string().trim().min(1).max(80).optional(),
+  person: z.string().trim().min(1).max(80).optional(),
+  q: z.string().trim().max(200).optional(),
+  sort: z.enum(ITEM_SORTS).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).max(10_000).optional(),
 });
+
+const facetsQuerySchema = z.object({
+  scope: z.enum(SCOPES).optional(),
+  projectId: projectIdParam.optional(),
+  kinds: kindList.optional(),
+  status: itemStatusParam.optional(),
+});
+
+const createItemSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    kind: z.enum(KINDS).default('note'),
+    scope: z.enum(SCOPES).optional(),
+    status: z.enum(['open', 'needs_review']).default('open'),
+    priority: z.enum(PRIORITIES).default('normal'),
+    project_id: z.string().regex(UUID_RE).nullable().optional(),
+    summary: z.string().max(2_000).nullable().optional(),
+    body_md: z.string().max(50_000).nullable().optional(),
+    tags: stringList.optional(),
+    people: stringList.optional(),
+    due_at: nullableDate.optional(),
+    remind_at: nullableDate.optional(),
+  })
+  .strict();
 
 const linkBodySchema = z
   .object({
@@ -216,41 +264,120 @@ export function createApiApp(s: WebServices): Hono<Env> {
     const parsed = listQuerySchema.safeParse(c.req.query());
     if (!parsed.success) return badRequest(c, 'Parámetros inválidos', z.flattenError(parsed.error).fieldErrors);
     const q = parsed.data;
-    const base: ItemListFilter = {
+    const limit = q.limit ?? 50;
+    const offset = q.offset ?? 0;
+    const explicitKinds = Boolean(q.kind) || Boolean(q.kinds?.length);
+    const filter: ItemListFilter = {
       ...(q.scope ? { scope: q.scope } : {}),
       ...(q.projectId ? { projectId: q.projectId } : {}),
+      ...(q.kind ? { kind: q.kind } : {}),
+      ...(q.kinds?.length ? { kinds: q.kinds } : {}),
+      ...(q.priority ? { priority: q.priority } : {}),
+      ...(q.tag ? { tag: q.tag } : {}),
+      ...(q.person ? { person: q.person } : {}),
+      ...(q.q ? { q: q.q } : {}),
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.sort ? { sort: q.sort } : {}),
     };
-    const limit = q.limit ?? 50;
-    let items: Item[];
     switch (q.view) {
       case 'hoy': {
+        // "Hoy" no es paginable en SQL (vencidos + del día): se filtra en memoria.
         const due = await s.store.listDueItems(endOfDay(s.now(), tz));
-        items = due.filter((i) => (!q.scope || i.scope === q.scope) && (!q.kind || i.kind === q.kind)).slice(0, limit);
-        break;
+        const all = due.filter(
+          (i) =>
+            (!q.scope || i.scope === q.scope) &&
+            (!q.kind || i.kind === q.kind) &&
+            (!q.kinds?.length || q.kinds.includes(i.kind)) &&
+            (!q.projectId || (q.projectId === 'none' ? i.project_id === null : i.project_id === q.projectId)),
+        );
+        const items = all.slice(offset, offset + limit);
+        return c.json(pageResponse(items, all.length, offset));
       }
-      case 'pendientes': {
-        const status = q.status ?? 'open';
-        if (q.kind) {
-          items = await s.store.listItems({ ...base, status, kind: q.kind, limit });
-        } else {
-          const [tasks, reminders] = await Promise.all([
-            s.store.listItems({ ...base, status, kind: 'task', limit }),
-            s.store.listItems({ ...base, status, kind: 'reminder', limit }),
-          ]);
-          items = sortForList([...tasks, ...reminders], status === 'done').slice(0, limit);
-        }
+      case 'pendientes':
+      case 'tareas':
+        if (!explicitKinds) filter.kinds = TASK_KINDS;
+        filter.status = q.status ?? 'open';
         break;
-      }
+      case 'biblioteca':
+        if (!explicitKinds) filter.kinds = KNOWLEDGE_KINDS;
+        filter.status = q.status ?? 'active';
+        filter.sort = q.sort ?? 'recent';
+        break;
       case 'revisar':
-        items = await s.store.listItems({ ...base, status: 'needs_review', ...(q.kind ? { kind: q.kind } : {}), limit });
+        filter.status = 'needs_review';
         break;
       case 'recientes':
-        items = await s.store.listItems({ ...base, ...(q.status ? { status: q.status } : {}), ...(q.kind ? { kind: q.kind } : {}), sort: 'recent', limit });
+        filter.sort = q.sort ?? 'recent';
         break;
       default:
-        items = await s.store.listItems({ ...base, ...(q.status ? { status: q.status } : {}), ...(q.kind ? { kind: q.kind } : {}), limit });
+        break;
     }
-    return c.json({ items });
+    const [items, total] = await Promise.all([s.store.listItems({ ...filter, limit, offset }), s.store.countItems(filter)]);
+    return c.json(pageResponse(items, total, offset));
+  });
+
+  api.get('/facets', async (c) => {
+    const parsed = facetsQuerySchema.safeParse(c.req.query());
+    if (!parsed.success) return badRequest(c, 'Parámetros inválidos', z.flattenError(parsed.error).fieldErrors);
+    const q = parsed.data;
+    const facets = await s.store.listItemFacets({
+      ...(q.scope ? { scope: q.scope } : {}),
+      ...(q.projectId ? { projectId: q.projectId } : {}),
+      ...(q.kinds?.length ? { kinds: q.kinds } : {}),
+      ...(q.status ? { status: q.status } : {}),
+    });
+    return c.json(facets);
+  });
+
+  // Creación directa (sin IA): el ítem se guarda y responde al instante; embeddings y chunks van en segundo plano.
+  api.post('/items', async (c) => {
+    const parsed = createItemSchema.safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Datos inválidos', z.flattenError(parsed.error).fieldErrors);
+    const body = parsed.data;
+    let scope: Scope = body.scope ?? 'personal';
+    if (body.project_id) {
+      const project = await s.store.getProject(body.project_id);
+      if (!project) return c.json({ error: 'Proyecto inexistente' }, 404);
+      if (!body.scope) scope = project.scope;
+    }
+    const dates: { due_at?: Date | null; remind_at?: Date | null } = {};
+    for (const field of ['due_at', 'remind_at'] as const) {
+      const v = body[field];
+      if (v === undefined || v === null || v === '') continue;
+      const d = parseLocalDateTime(v, tz);
+      if (!d) return badRequest(c, `Fecha inválida en ${field}`);
+      dates[field] = d;
+    }
+    if (dates.due_at && body.remind_at === undefined && (body.kind === 'task' || body.kind === 'reminder')) {
+      dates.remind_at = dates.due_at;
+    }
+    const newItem: NewItem = {
+      scope,
+      kind: body.kind,
+      status: body.status,
+      title: body.title,
+      priority: body.priority,
+      project_id: body.project_id ?? null,
+      summary: body.summary?.trim() || null,
+      body_md: body.body_md?.trim() ? body.body_md : null,
+      tags: normalizeList(body.tags ?? [], true),
+      people: normalizeList(body.people ?? [], false),
+      due_at: dates.due_at ?? null,
+      remind_at: dates.remind_at ?? null,
+      confidence: 1,
+    };
+    const item = await s.store.insertItem(newItem);
+    await syncReminder(s.store, item, s.now());
+    void (async () => {
+      try {
+        const vec = await s.ai.embed(embeddingText(item), 'document');
+        if (vec) await s.store.setItemEmbedding(item.id, vec);
+      } catch (err) {
+        s.logger.warn({ err, itemId: item.id }, 'No se pudo guardar el embedding del ítem creado desde la web');
+      }
+      await indexItemChunks(s, item, [], false);
+    })().catch((err: unknown) => s.logger.warn({ err, itemId: item.id }, 'No se pudieron indexar los chunks del ítem creado desde la web'));
+    return c.json({ item }, 201);
   });
 
   api.get('/items/:id', async (c) => {
@@ -472,7 +599,12 @@ export function createApiApp(s: WebServices): Hono<Env> {
   // ------------------------------------------------------------------ Proyectos
   api.get('/projects', async (c) => {
     const includeInactive = c.req.query('includeInactive') === 'true';
-    return c.json({ projects: await s.store.listProjects(!includeInactive) });
+    if (c.req.query('withCounts') !== 'true') return c.json({ projects: await s.store.listProjects(!includeInactive) });
+    const [projects, counts] = await Promise.all([s.store.listProjects(!includeInactive), s.store.projectItemCounts()]);
+    return c.json({
+      projects: projects.map((p) => ({ ...p, counts: counts[p.id] ?? { ...EMPTY_COUNTS } })),
+      unassignedCounts: counts.none ?? { ...EMPTY_COUNTS },
+    });
   });
 
   api.patch('/projects/:id', async (c) => {
@@ -566,20 +698,11 @@ export function createApiApp(s: WebServices): Hono<Env> {
   return api;
 }
 
-/** Orden de listados igual al SQL: fecha asc (nulls last), prioridad alta primero, más reciente. */
-function sortForList(items: Item[], doneOrder: boolean): Item[] {
-  const at = (i: Item) => itemDate(i)?.getTime() ?? Number.POSITIVE_INFINITY;
-  const ts = (d: Date | string) => new Date(d).getTime();
-  return items.sort((a, b) => {
-    if (doneOrder) return ts(b.updated_at) - ts(a.updated_at);
-    const da = at(a);
-    const db = at(b);
-    if (da !== db) return da < db ? -1 : 1;
-    const pa = Number(a.priority === 'high');
-    const pb = Number(b.priority === 'high');
-    if (pa !== pb) return pb - pa;
-    return ts(b.updated_at) - ts(a.updated_at);
-  });
+/** Respuesta paginada de /items: `items` sigue al primer nivel por compatibilidad. */
+function pageResponse(items: Item[], total: number, offset: number) {
+  const end = offset + items.length;
+  const hasMore = end < total;
+  return { items, total, hasMore, nextOffset: hasMore ? end : null };
 }
 
 /** Adjunto sin rutas internas del servidor. */

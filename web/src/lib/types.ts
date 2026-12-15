@@ -36,7 +36,18 @@ export type Project = {
   aliases: string[];
   is_active: boolean;
   created_at: string;
+  /** Sólo con GET /api/projects?withCounts=true. */
+  counts?: ProjectItemCounts;
 };
+
+export type ProjectItemCounts = { openTasks: number; knowledge: number; totalActive: number };
+export type ProjectsResponse = { projects: Project[]; unassignedCounts?: ProjectItemCounts };
+
+export type ItemSort = 'due' | 'recent' | 'updated' | 'priority' | 'title';
+/** Respuesta paginada de GET /api/items. */
+export type ItemsPage = { items: Item[]; total: number; hasMore: boolean; nextOffset: number | null };
+export type FacetValue = { value: string; count: number };
+export type Facets = { tags: FacetValue[]; people: FacetValue[] };
 
 export type Attachment = {
   id: string;

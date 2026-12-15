@@ -1,49 +1,62 @@
-// Shell de la app: auth fail-closed, sidebar (≥768px) / barra inferior (móvil), topbar y router.
+// Shell de la app: auth fail-closed, sidebar con proyectos (≥768px) / barra inferior + drawer (móvil), topbar y router.
 import {
   Bell,
   BellOff,
+  BookOpen,
   Briefcase,
+  FolderMinus,
   Home,
   Inbox,
   LayoutGrid,
   ListTodo,
   LogOut,
+  Menu,
   Monitor,
   Moon,
   Network,
   Plus,
   Search,
+  Settings2,
+  Sparkles,
   Sun,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { CaptureModal } from './components/CaptureModal';
+import { CreateItemModal } from './components/CreateItemModal';
+import { ProjectsManager } from './components/ProjectsManager';
 import { useToast } from './components/Toast';
 import { Button, cx, IconButton, Loading, Segmented } from './components/ui';
 import { api, ApiError, onUnauthorized } from './lib/api';
 import { AppProvider, useApp } from './lib/app';
 import { formatWhen } from './lib/format';
-import { go, useRoute, VIEW_KEYS, type ViewKey } from './lib/router';
+import { go, projectHref, useRoute, VIEW_KEYS, type ViewKey } from './lib/router';
 import { storage } from './lib/storage';
-import type { AuthStatus, ScopeFilter } from './lib/types';
+import type { AuthStatus, Project, ScopeFilter } from './lib/types';
+import { Biblioteca } from './views/Biblioteca';
 import { Buscar } from './views/Buscar';
 import { Hoy } from './views/Hoy';
 import { Login } from './views/Login';
 import { Mapa } from './views/Mapa';
-import { Pendientes } from './views/Pendientes';
+import { Tareas } from './views/Pendientes';
+import { Proyecto } from './views/Proyecto';
 import { Revisar } from './views/Revisar';
 
 // La página de ítem (Markdown/GFM) se carga aparte para mantener liviano el bundle inicial.
 const ItemPage = lazy(() => import('./views/ItemPage').then((m) => ({ default: m.ItemPage })));
 
+// Mismo orden que VIEW_KEYS: los atajos 1–6 siguen este listado.
 const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon }> = [
   { key: 'hoy', label: 'Hoy', icon: Sun },
-  { key: 'pendientes', label: 'Pendientes', icon: ListTodo },
+  { key: 'tareas', label: 'Tareas', icon: ListTodo },
+  { key: 'biblioteca', label: 'Biblioteca', icon: BookOpen },
   { key: 'buscar', label: 'Buscar', icon: Search },
   { key: 'revisar', label: 'Revisar', icon: Inbox },
   { key: 'mapa', label: 'Mapa', icon: Network },
 ];
-const TITLES: Record<ViewKey, string> = { hoy: 'Hoy', pendientes: 'Pendientes', buscar: 'Buscar', revisar: 'Revisar', mapa: 'Mapa' };
+const MOBILE_NAV: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'buscar', 'mapa'];
+const TITLES: Record<ViewKey, string> = { hoy: 'Hoy', tareas: 'Tareas', biblioteca: 'Biblioteca', buscar: 'Buscar', revisar: 'Revisar', mapa: 'Mapa' };
 
 // ---------------------------------------------------------------------------
 // Tema: oscuro (default) / claro / automático
@@ -139,21 +152,34 @@ function isTyping(t: EventTarget | null): boolean {
   return t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
 }
 
-function Shell({ theme, cycleTheme }: { theme: Theme; cycleTheme: () => void }) {
+type Props = { theme: Theme; cycleTheme: () => void };
+
+function Shell({ theme, cycleTheme }: Props) {
   const route = useRoute();
   const app = useApp();
-  const { captureOpen, setCaptureOpen } = app;
-  const activeView: ViewKey | null = route.name === 'item' ? null : route.name;
+  const { captureOpen, setCaptureOpen, openCreateModal, projects, projectsManagerOpen, setProjectsManagerOpen } = app;
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const activeView: ViewKey | null = route.name === 'item' || route.name === 'proyecto' ? null : route.name;
+  const activeSlug = route.name === 'proyecto' ? route.slug : null;
+  const routeKey = route.name === 'proyecto' ? `proyecto/${route.slug}` : route.name === 'item' ? `item/${route.id}` : route.name;
+  const projectTitle = activeSlug ? (projects.find((p) => p.slug === activeSlug)?.name ?? 'Proyecto') : null;
+  const title = projectTitle ?? (activeView ? TITLES[activeView] : 'Silo');
+
+  // #pendientes (favoritos viejos) se normaliza a #tareas sin agregar una entrada al historial.
+  useEffect(() => {
+    if (/^#\/?pendientes$/.test(location.hash)) history.replaceState(null, '', '#tareas');
+  }, [route]);
 
   useEffect(() => {
-    document.title = activeView ? `${TITLES[activeView]} · Silo` : 'Silo';
-  }, [activeView]);
+    if (route.name !== 'proyecto') document.title = activeView ? `${TITLES[activeView]} · Silo` : 'Silo';
+  }, [activeView, route.name]);
 
   useEffect(() => {
     if (route.name !== 'item') window.scrollTo({ top: 0 });
-  }, [route.name]);
+    setDrawerOpen(false);
+  }, [routeKey, route.name]);
 
-  // Atajos globales: 1–5 vistas, N captura, / buscar, Esc cierra / desenfoca.
+  // Atajos globales: 1–6 vistas, N captura (IA), C creación directa, / buscar, Esc cierra / desenfoca.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -162,12 +188,15 @@ function Shell({ theme, cycleTheme }: { theme: Theme; cycleTheme: () => void }) 
       }
       if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || captureOpen) return;
       if (document.querySelector('[data-modal-open]')) return;
-      if (/^[1-5]$/.test(e.key)) {
+      if (/^[1-6]$/.test(e.key)) {
         e.preventDefault();
         go(`#${VIEW_KEYS[Number(e.key) - 1]}`);
       } else if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         setCaptureOpen(true);
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        openCreateModal();
       } else if (e.key === '/') {
         e.preventDefault();
         go('#buscar');
@@ -176,59 +205,19 @@ function Shell({ theme, cycleTheme }: { theme: Theme; cycleTheme: () => void }) 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [captureOpen, setCaptureOpen]);
+  }, [captureOpen, setCaptureOpen, openCreateModal]);
 
-  const ThemeIcon = THEME_META[theme].icon;
+  const wide = route.name === 'mapa' ? 'max-w-[1400px]' : route.name === 'biblioteca' || route.name === 'proyecto' ? 'max-w-5xl' : 'max-w-3xl';
 
   return (
     <div className="min-h-dvh md:pl-60">
       {/* Sidebar (desktop) */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-line bg-canvas px-3 py-4 md:flex" aria-label="Navegación principal">
-        <div className="mb-6 flex items-center gap-2.5 px-2">
-          <img src="/icon.svg" alt="" width={28} height={28} className="rounded-lg" />
-          <span className="text-[1.05rem] font-semibold tracking-tight">Silo</span>
-        </div>
-        <nav className="flex flex-col gap-0.5" aria-label="Vistas">
-          {NAV.map((n, i) => (
-            <a
-              key={n.key}
-              href={`#${n.key}`}
-              aria-current={activeView === n.key ? 'page' : undefined}
-              className={cx(
-                'group flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[0.9rem] font-medium transition-colors',
-                activeView === n.key ? 'bg-hover text-fg' : 'text-fg-2 hover:bg-hover/60 hover:text-fg',
-              )}
-            >
-              <n.icon className={cx('size-[18px]', activeView === n.key ? 'text-accent' : 'text-fg-3 group-hover:text-fg-2')} aria-hidden />
-              <span className="flex-1">{n.label}</span>
-              {n.key === 'revisar' && app.reviewCount ? (
-                <span className="rounded-full bg-warn/15 px-1.5 text-[0.72rem] font-semibold text-warn tabular-nums" data-review-count>
-                  {app.reviewCount > 99 ? '99+' : app.reviewCount}
-                </span>
-              ) : null}
-              <kbd className="opacity-0 transition-opacity group-hover:opacity-100">{i + 1}</kbd>
-            </a>
-          ))}
-        </nav>
-        <Button variant="primary" icon={Plus} className="mt-5 w-full" onClick={() => setCaptureOpen(true)}>
-          Capturar <kbd className="ml-auto border-white/25 bg-white/10 text-current opacity-80">N</kbd>
-        </Button>
-        <div className="mt-auto flex flex-col gap-2 border-t border-line px-1 pt-3">
-          {app.auth.email ? (
-            <span className="truncate text-[0.78rem] text-fg-3" title={app.auth.email} data-testid="who">
-              {app.auth.email}
-            </span>
-          ) : null}
-          <div className="flex items-center gap-1">
-            <IconButton icon={ThemeIcon} label={THEME_META[theme].label} onClick={cycleTheme} size="sm" />
-            {app.auth.mode === 'token' ? (
-              <Button size="sm" variant="ghost" icon={LogOut} onClick={() => void app.logout()} className="ml-auto">
-                Salir
-              </Button>
-            ) : null}
-          </div>
-        </div>
+        <SidebarContent activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} />
       </aside>
+
+      {/* Drawer (móvil): mismo contenido que el sidebar */}
+      {drawerOpen ? <MobileDrawer onClose={() => setDrawerOpen(false)} activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} /> : null}
 
       <div className="min-w-0">
         {route.name === 'item' ? (
@@ -237,21 +226,23 @@ function Shell({ theme, cycleTheme }: { theme: Theme; cycleTheme: () => void }) 
           </Suspense>
         ) : (
           <>
-            <TopBar title={TITLES[route.name]} theme={theme} cycleTheme={cycleTheme} />
-            <main id="view" className={cx('mx-auto w-full px-4 pt-5 pb-28 md:px-8 md:pb-12', route.name === 'mapa' ? 'max-w-[1400px]' : 'max-w-3xl')} tabIndex={-1}>
+            <TopBar title={title} onMenu={() => setDrawerOpen(true)} />
+            <main id="view" className={cx('mx-auto w-full px-4 pt-5 pb-28 md:px-8 md:pb-12', wide)} tabIndex={-1}>
               {route.name === 'hoy' ? <Hoy /> : null}
-              {route.name === 'pendientes' ? <Pendientes /> : null}
+              {route.name === 'tareas' ? <Tareas /> : null}
+              {route.name === 'biblioteca' ? <Biblioteca presetProjectId={route.projectId} presetNonce={route} /> : null}
               {route.name === 'buscar' ? <Buscar /> : null}
               {route.name === 'revisar' ? <Revisar /> : null}
               {route.name === 'mapa' ? <Mapa /> : null}
+              {route.name === 'proyecto' ? <Proyecto slug={route.slug} /> : null}
             </main>
           </>
         )}
       </div>
 
-      {/* Barra inferior (móvil) */}
+      {/* Barra inferior (móvil): las 5 vistas principales; el resto vive en el drawer. */}
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-canvas/95 backdrop-blur-md md:hidden" aria-label="Vistas">
-        {NAV.map((n) => (
+        {NAV.filter((n) => MOBILE_NAV.includes(n.key)).map((n) => (
           <a
             key={n.key}
             href={`#${n.key}`}
@@ -260,26 +251,185 @@ function Shell({ theme, cycleTheme }: { theme: Theme; cycleTheme: () => void }) 
           >
             <n.icon className="size-5" aria-hidden />
             {n.label}
-            {n.key === 'revisar' && app.reviewCount ? (
-              <span className="absolute top-1.5 left-1/2 ml-1.5 rounded-full bg-warn px-1 text-[0.62rem] leading-4 font-bold text-canvas">{app.reviewCount > 99 ? '99+' : app.reviewCount}</span>
-            ) : null}
           </a>
         ))}
       </nav>
 
       <CaptureModal />
+      <CreateItemModal />
+      {projectsManagerOpen ? <ProjectsManager onClose={() => setProjectsManagerOpen(false)} onArchived={() => undefined} /> : null}
     </div>
   );
 }
 
-function TopBar({ title, theme, cycleTheme }: { title: string; theme: Theme; cycleTheme: () => void }) {
-  const { scope, setScope, setCaptureOpen } = useApp();
+/** Contenido del sidebar: vistas, acciones rápidas, proyectos con contadores y pie. */
+function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate }: { activeView: ViewKey | null; activeSlug: string | null; onNavigate?: () => void } & Props) {
+  const app = useApp();
+  const { scope, projects, unassignedCounts, setCaptureOpen, openCreateModal, setProjectsManagerOpen } = app;
   const ThemeIcon = THEME_META[theme].icon;
+  const visible = projects.filter((p) => scope === 'all' || p.scope === scope);
+  const groups: Array<{ key: string; title: string | null; list: Project[] }> =
+    scope === 'all'
+      ? (['work', 'personal'] as const).map((sc) => ({ key: sc, title: sc === 'work' ? 'Trabajo' : 'Personal', list: visible.filter((p) => p.scope === sc) }))
+      : [{ key: scope, title: null, list: visible }];
+  const after = (fn: () => void) => () => {
+    onNavigate?.();
+    fn();
+  };
+
+  return (
+    <>
+      <div className="mb-5 flex items-center gap-2.5 px-2">
+        <img src="/icon.svg" alt="" width={28} height={28} className="rounded-lg" />
+        <span className="text-[1.05rem] font-semibold tracking-tight">Silo</span>
+      </div>
+      <nav className="flex flex-col gap-0.5" aria-label="Vistas">
+        {NAV.map((n, i) => (
+          <a
+            key={n.key}
+            href={`#${n.key}`}
+            onClick={onNavigate}
+            aria-current={activeView === n.key ? 'page' : undefined}
+            className={cx(
+              'group flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[0.9rem] font-medium transition-colors',
+              activeView === n.key ? 'bg-hover text-fg' : 'text-fg-2 hover:bg-hover/60 hover:text-fg',
+            )}
+          >
+            <n.icon className={cx('size-[18px]', activeView === n.key ? 'text-accent' : 'text-fg-3 group-hover:text-fg-2')} aria-hidden />
+            <span className="flex-1">{n.label}</span>
+            {n.key === 'revisar' && app.reviewCount ? (
+              <span className="rounded-full bg-warn/15 px-1.5 text-[0.72rem] font-semibold text-warn tabular-nums" data-review-count>
+                {app.reviewCount > 99 ? '99+' : app.reviewCount}
+              </span>
+            ) : null}
+            <kbd className="hidden opacity-0 transition-opacity group-hover:opacity-100 md:inline">{i + 1}</kbd>
+          </a>
+        ))}
+      </nav>
+      <div className="mt-4 grid grid-cols-[1fr_auto] gap-1.5">
+        <Button variant="primary" icon={Sparkles} className="min-w-0 px-3" onClick={after(() => setCaptureOpen(true))} title="Captura con IA (N)">
+          Capturar
+        </Button>
+        <Button icon={Plus} className="px-3" onClick={after(() => openCreateModal())} title="Nuevo ítem sin IA (C)" data-testid="sidebar-new">
+          Nuevo
+        </Button>
+      </div>
+
+      <div className="mt-5 flex min-h-0 flex-1 flex-col">
+        <div className="mb-1 flex items-center px-2.5">
+          <h2 className="flex-1 text-[0.72rem] font-semibold tracking-wider text-fg-3 uppercase">Proyectos</h2>
+          <IconButton icon={Settings2} size="sm" label="Gestionar proyectos" onClick={after(() => setProjectsManagerOpen(true))} />
+        </div>
+        <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-2" data-testid="sidebar-projects">
+          {groups.map((g) =>
+            g.list.length ? (
+              <div key={g.key} className="mb-2">
+                {g.title ? <div className="px-2.5 pt-1.5 pb-1 text-[0.7rem] font-medium text-fg-3/80">{g.title}</div> : null}
+                {g.list.map((p) => {
+                  const active = activeSlug === p.slug;
+                  const n = p.counts?.totalActive ?? 0;
+                  return (
+                    <a
+                      key={p.id}
+                      href={projectHref(p.slug)}
+                      onClick={onNavigate}
+                      aria-current={active ? 'page' : undefined}
+                      data-project-link={p.slug}
+                      className={cx(
+                        'flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[0.86rem] transition-colors',
+                        active ? 'bg-hover font-medium text-fg' : 'text-fg-2 hover:bg-hover/60 hover:text-fg',
+                      )}
+                    >
+                      <span className={cx('size-2 shrink-0 rounded-full', p.scope === 'work' ? 'bg-work' : 'bg-personal')} aria-hidden />
+                      <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                      {n ? <span className="text-[0.72rem] text-fg-3 tabular-nums" data-count>{n}</span> : null}
+                    </a>
+                  );
+                })}
+              </div>
+            ) : null,
+          )}
+          {!visible.length ? <p className="px-2.5 py-1.5 text-[0.8rem] text-fg-3">Sin proyectos activos</p> : null}
+          {unassignedCounts.totalActive > 0 ? (
+            <a
+              href="#biblioteca?proyecto=none"
+              onClick={onNavigate}
+              data-testid="sidebar-unassigned"
+              className="mt-1 flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[0.82rem] text-fg-3 transition-colors hover:bg-hover/60 hover:text-fg"
+            >
+              <FolderMinus className="size-3.5 shrink-0" aria-hidden />
+              <span className="flex-1">Sin proyecto</span>
+              {unassignedCounts.knowledge ? <span className="text-[0.72rem] tabular-nums">{unassignedCounts.knowledge}</span> : null}
+            </a>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2 border-t border-line px-1 pt-3">
+        {app.auth.email ? (
+          <span className="truncate text-[0.78rem] text-fg-3" title={app.auth.email} data-testid="who">
+            {app.auth.email}
+          </span>
+        ) : null}
+        <div className="flex items-center gap-1">
+          <IconButton icon={ThemeIcon} label={THEME_META[theme].label} onClick={cycleTheme} size="sm" />
+          {app.auth.mode === 'token' ? (
+            <Button size="sm" variant="ghost" icon={LogOut} onClick={() => void app.logout()} className="ml-auto">
+              Salir
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: ViewKey | null; activeSlug: string | null } & Props) {
+  const panelRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 md:hidden" data-modal-open data-testid="mobile-drawer">
+      <button type="button" aria-label="Cerrar menú" className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <aside
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Menú"
+        className="safe-bottom absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col border-r border-line bg-canvas px-3 py-4 shadow-pop outline-none"
+      >
+        <IconButton icon={X} label="Cerrar menú (Esc)" onClick={onClose} className="absolute top-3 right-3" />
+        <SidebarContent {...rest} onNavigate={onClose} />
+      </aside>
+    </div>
+  );
+}
+
+function TopBar({ title, onMenu }: { title: string; onMenu: () => void }) {
+  const { scope, setScope, setCaptureOpen, reviewCount } = useApp();
   return (
     <header className="sticky top-0 z-30 border-b border-line/70 bg-canvas/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-2 px-4 md:px-8">
-        <img src="/icon.svg" alt="" width={24} height={24} className="rounded-md md:hidden" />
-        <h1 className="mr-auto text-[1.15rem] font-semibold tracking-tight">{title}</h1>
+        <span className="relative md:hidden">
+          <IconButton icon={Menu} label={reviewCount ? `Menú · ${reviewCount} para revisar` : 'Menú'} onClick={onMenu} className="-ml-2" data-testid="menu-button" />
+          {reviewCount ? <span className="pointer-events-none absolute top-1.5 right-1.5 size-2 rounded-full bg-warn ring-2 ring-canvas" aria-hidden /> : null}
+        </span>
+        <h1 className="mr-auto min-w-0 truncate text-[1.15rem] font-semibold tracking-tight">{title}</h1>
         <Segmented<ScopeFilter>
           label="Filtro de ámbito"
           size="sm"
@@ -292,7 +442,6 @@ function TopBar({ title, theme, cycleTheme }: { title: string; theme: Theme; cyc
           ]}
         />
         <SilenceMenu />
-        <IconButton icon={ThemeIcon} label={THEME_META[theme].label} onClick={cycleTheme} className="md:hidden" />
         <IconButton icon={Plus} label="Capturar (N)" onClick={() => setCaptureOpen(true)} className="bg-accent text-accent-fg hover:bg-accent-strong hover:text-accent-fg md:hidden" />
       </div>
     </header>

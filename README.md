@@ -87,7 +87,7 @@ src/
   queue/boss.ts            colas y schedules de pg-boss
   http/server.ts           /health + webhook; api.ts (REST /api/*), auth.ts, web.ts (sirve dist/web)
 web/                       frontend React + TypeScript + Vite + Tailwind (se compila a dist/web)
-  src/views/               Hoy, Pendientes, Buscar, Revisar, Mapa e ítem (#item/:id)
+  src/views/               Hoy, Tareas, Biblioteca, Buscar, Revisar, Mapa, Proyecto (#proyecto/:slug) e ítem (#item/:id)
   src/lib/markdown.ts      helpers puros (índice, checklists GFM, enlaces seguros)
 docs/ROADMAP.md            estado y plan de etapas
 tests/                     suite vitest (fakes en memoria, sin red ni DB)
@@ -319,7 +319,7 @@ Todas las variables están documentadas en [`.env.example`](.env.example). Las m
 
 ### Web App (PWA)
 
-Silo sirve una Web App instalable (React + TypeScript + Vite + Tailwind, compilada a archivos estáticos con nombres hasheados que Hono sirve desde `dist/web`) con 5 vistas — **Hoy**, **Pendientes**, **Buscar** (búsqueda híbrida + preguntar con RAG), **Revisar** y **Mapa** (grafo de conocimiento) — más una **página completa por ítem** (`#item/:id`) con lectura Markdown/GFM, checklists interactivos, índice automático, modos Leer / Editar / Dividida, propiedades y relacionados. Captura rápida (`N`), atajos `1`–`5`, `/`, `Esc` y `Ctrl/⌘ + S`. Las dependencias del frontend son sólo de build (`devDependencies`): el contenedor final no carga React ni Vite en memoria.
+Silo sirve una Web App instalable (React + TypeScript + Vite + Tailwind, compilada a archivos estáticos con nombres hasheados que Hono sirve desde `dist/web`) con 6 vistas — **Hoy**, **Tareas** (agrupaciones por prioridad, proyecto, fecha o estado y filtros combinables), **Biblioteca** (Notas, Docs e Ideas con filtros, etiquetas, lista/grilla y paginación), **Buscar** (búsqueda híbrida + preguntar con RAG), **Revisar** y **Mapa** (grafo de conocimiento) —, un **sidebar con proyectos** y contadores, un **hub por proyecto** (`#proyecto/:slug`: tareas, notas y docs, actividad y mapa) y una **página completa por ítem** (`#item/:id`) con lectura Markdown/GFM, checklists interactivos, índice automático, modos Leer / Editar / Dividida, propiedades y relacionados. Captura con IA (`N`), creación directa sin IA (`C`), atajos `1`–`6`, `/`, `Esc` y `Ctrl/⌘ + S`. Las dependencias del frontend son sólo de build (`devDependencies`): el contenedor final no carga React ni Vite en memoria.
 
 Es **fail-closed**: con `WEB_AUTH_MODE=off` (default) no se monta nada y `/api/*` devuelve 404. Para activarla:
 

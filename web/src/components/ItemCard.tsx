@@ -1,18 +1,19 @@
 // Tarjeta de ítem: check, título, resumen/extracto, metadatos y posponer discreto.
-import { AlarmClock, AlertTriangle, CalendarDays, Check, Flame, FolderClosed, RotateCcw } from 'lucide-react';
+import { AlarmClock, AlertTriangle, CalendarDays, Check, Flame, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { patchItem } from '../lib/api';
 import { useApp } from '../lib/app';
 import { dayDiff, formatWhen, itemDate, KIND_LABELS, SCOPE_LABELS, SNOOZE_OPTIONS, snippet, truncate } from '../lib/format';
 import { openItem } from '../lib/router';
 import type { Item, QuickDate } from '../lib/types';
+import { ProjectChip } from './KnowledgeCard';
 import { useToast } from './Toast';
 import { Badge, cx, KIND_ICONS, SCOPE_ICONS } from './ui';
 
-export function ItemMeta({ item, showScope = true }: { item: Item; showScope?: boolean }) {
-  const { projectName } = useApp();
+export function ItemMeta({ item, showScope = true, showProject = true }: { item: Item; showScope?: boolean; showProject?: boolean }) {
+  const { projectById } = useApp();
   const date = itemDate(item);
-  const pname = projectName(item.project_id);
+  const project = showProject ? projectById(item.project_id) : null;
   const KindIcon = KIND_ICONS[item.kind];
   const overdue = date ? new Date(date).getTime() < Date.now() && item.status !== 'done' : false;
   const today = date && !overdue ? dayDiff(new Date(date)) === 0 : false;
@@ -28,12 +29,7 @@ export function ItemMeta({ item, showScope = true }: { item: Item; showScope?: b
           {SCOPE_LABELS[item.scope]}
         </span>
       ) : null}
-      {pname ? (
-        <span className="inline-flex min-w-0 items-center gap-1">
-          <FolderClosed className="size-3.5 shrink-0" aria-hidden />
-          <span className="truncate">{pname}</span>
-        </span>
-      ) : null}
+      {project ? <ProjectChip project={project} className="max-w-[14rem]" /> : null}
       {date ? (
         <time dateTime={date} className={cx('inline-flex items-center gap-1 font-medium', overdue ? 'text-danger' : today ? 'text-warn' : 'text-fg-2')}>
           {overdue ? <AlertTriangle className="size-3.5" aria-hidden /> : <CalendarDays className="size-3.5" aria-hidden />}
@@ -63,8 +59,18 @@ function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void }) {
     const onDoc = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
     document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey, true);
+    };
   }, [open]);
 
   const run = async (opt: QuickDate, label: string) => {
@@ -87,6 +93,7 @@ function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void }) {
         aria-label="Posponer"
         aria-haspopup="menu"
         aria-expanded={open}
+        data-snooze-trigger
         onClick={(e) => {
           e.stopPropagation();
           setOpen((v) => !v);
@@ -112,7 +119,7 @@ function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void }) {
   );
 }
 
-export function ItemCard({ item, snooze = true, showScope = true, excerpt = null }: { item: Item; snooze?: boolean; showScope?: boolean; excerpt?: string | null }) {
+export function ItemCard({ item, snooze = true, showScope = true, showProject = true, excerpt = null }: { item: Item; snooze?: boolean; showScope?: boolean; showProject?: boolean; excerpt?: string | null }) {
   const { bump } = useApp();
   const { toast, toastError } = useToast();
   const [leaving, setLeaving] = useState(false);
@@ -195,14 +202,14 @@ export function ItemCard({ item, snooze = true, showScope = true, excerpt = null
           </div>
         ) : null}
         {summary ? <div className="mt-0.5 line-clamp-2 text-[0.85rem] text-fg-2">{summary}</div> : null}
-        <ItemMeta item={item} showScope={showScope} />
+        <ItemMeta item={item} showScope={showScope} showProject={showProject} />
       </div>
       {canSnooze ? <SnoozeMenu item={item} onDone={() => undefined} /> : null}
     </article>
   );
 }
 
-export function ItemList({ items, ...opts }: { items: Item[]; snooze?: boolean; showScope?: boolean; excerpts?: Record<string, string[]> }) {
+export function ItemList({ items, ...opts }: { items: Item[]; snooze?: boolean; showScope?: boolean; showProject?: boolean; excerpts?: Record<string, string[]> }) {
   const { excerpts, ...rest } = opts;
   return (
     <div className="flex flex-col gap-2">

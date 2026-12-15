@@ -60,15 +60,15 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
   - [x] Panel de propiedades (ámbito, tipo, estado, prioridad, proyecto, fecha, etiquetas, personas), adjuntos y Relacionados (vínculos manuales, sugeridos y buscador para vincular).
 - [x] Migración completa de **Hoy**, **Pendientes** (con gestión de proyectos), **Revisar**, **Buscar / Preguntar (RAG)** y **Mapa** (cargado de forma diferida).
 
-### Etapa 2 — Navegación de Segundo Cerebro
+### Etapa 2 — Navegación de Segundo Cerebro ✅
 
-- [ ] API paginada y filtrable (`GET /api/items` con cursor y filtros combinables).
-- [ ] Conteos por proyecto (abiertos, notas, docs) para la navegación.
-- [ ] Creación directa de ítems (`POST /api/items`) sin pasar por la IA.
-- [ ] Sidebar con proyectos y accesos rápidos.
-- [ ] **Hub por proyecto** (`#proyecto/:slug`): tareas, notas, docs y actividad reciente.
-- [ ] Vista **Biblioteca** (`#biblioteca`) para Notas, Docs e Ideas con filtros y orden.
-- [ ] Vista **Tareas** rediseñada (agrupaciones por fecha, proyecto y prioridad).
+- [x] API paginada y filtrable (`GET /api/items` con `limit`/`offset`, `total`/`hasMore`/`nextOffset` y filtros combinables: tipos, prioridad, etiqueta, persona, texto y orden) más `GET /api/facets` (etiquetas y personas frecuentes).
+- [x] Conteos por proyecto (tareas abiertas, notas y docs, activos) para la navegación (`GET /api/projects?withCounts=true`).
+- [x] Creación directa de ítems (`POST /api/items`) sin pasar por la IA, con embeddings y chunks en segundo plano.
+- [x] Sidebar con proyectos y contadores, accesos rápidos (Capturar `N` / Nuevo `C`) y drawer en móvil.
+- [x] **Hub por proyecto** (`#proyecto/:slug`): tareas, notas y docs, actividad reciente, mapa del proyecto y edición inline.
+- [x] Vista **Biblioteca** (`#biblioteca`) para Notas, Docs e Ideas con filtros, nube de etiquetas, orden, lista/grilla y "Cargar más".
+- [x] Vista **Tareas** rediseñada (`#tareas`, alias `#pendientes`): agrupaciones por fecha, proyecto, prioridad y estado, filtros combinables y posponer discreto.
 
 ### Etapa 3 — Productividad y orden
 

@@ -123,3 +123,45 @@ export function safeHref(url: string | null | undefined): string | null {
     return null;
   }
 }
+
+/**
+ * Texto plano para previews de listas: quita bloques de código cercados, encabezados, énfasis,
+ * links/imágenes (deja el texto), tablas, citas y marcadores de lista/checklist; colapsa espacios
+ * y recorta con `…` sin cortar palabras cuando es posible.
+ */
+export function plainPreview(md: string | null | undefined, max = 160): string {
+  if (!md) return '';
+  const kept: string[] = [];
+  forEachLine(md, (line, _i, inFence) => {
+    if (inFence) return;
+    // Separadores de tabla (|---|:---:|) y reglas horizontales (---, ***, ___).
+    if (/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(line)) return;
+    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) return;
+    const cleaned = line
+      .replace(/^\s{0,3}#{1,6}\s+/, '')
+      .replace(/^(\s*>)+\s?/, '')
+      .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+\[[ xX]\]\s+/, '')
+      .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+/, '')
+      .replace(/\|/g, ' ');
+    kept.push(inlinePlain(cleaned));
+  });
+  const flat = kept.join(' ').replace(/\s+/g, ' ').trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, Math.max(1, max - 1));
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).replace(/[\s.,;:!?-]+$/, '')}…`;
+}
+
+/** Limpieza inline para previews: imágenes/links → texto, código, énfasis (sin romper snake_case) y HTML. */
+function inlinePlain(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`+([^`]*)`+/g, '$1')
+    .replace(/(\*\*|~~)(.+?)\1/g, '$2')
+    .replace(/\*([^*\s][^*]*?)\*/g, '$1')
+    .replace(/(^|[^\w])__([^_]+)__(?=[^\w]|$)/g, '$1$2')
+    .replace(/(^|[^\w])_([^_]+)_(?=[^\w]|$)/g, '$1$2')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\\([\\`*_{}[\]()#+\-.!|])/g, '$1');
+}
