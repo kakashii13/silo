@@ -19,6 +19,7 @@ import type {
   NewItem,
   NewItemChunk,
   Project,
+  ProjectPatch,
   RawCapture,
   Reminder,
   ReminderStatus,
@@ -117,6 +118,16 @@ export class FakeStore implements Store {
     const project: Project = { id: randomUUID(), description: p.description ?? null, is_active: true, created_at: this.tick(), ...p };
     this.projects.push(project);
     return project;
+  }
+  async getProject(id: string) {
+    const p = this.projects.find((x) => x.id === id);
+    return p ? { ...p, aliases: [...p.aliases] } : null;
+  }
+  async updateProject(id: string, patch: ProjectPatch) {
+    const p = this.projects.find((x) => x.id === id);
+    if (!p) throw new Error(`Proyecto ${id} no encontrado`);
+    for (const [k, v] of Object.entries(patch)) if (v !== undefined) (p as Record<string, unknown>)[k] = v;
+    return { ...p, aliases: [...p.aliases] };
   }
   async insertItem(n: NewItem): Promise<Item> {
     const now = this.tick();

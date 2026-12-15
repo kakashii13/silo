@@ -17,6 +17,7 @@ import {
   type ItemListFilter,
   type ItemPatch,
   type NewAttachment,
+  type ProjectPatch,
   type Scope,
   type Store,
 } from '../domain.js';
@@ -49,6 +50,17 @@ const VIEWS = ['hoy', 'pendientes', 'revisar', 'recientes'] as const;
 const quickDate = z.enum(QUICK_DATE_OPTIONS as unknown as [QuickDateOption, ...QuickDateOption[]]);
 const nullableDate = z.string().trim().max(40).nullable();
 const stringList = z.array(z.string().trim().max(80)).max(30);
+
+const projectPatchSchema = z
+  .object({
+    scope: z.enum(SCOPES),
+    name: z.string().trim().min(1).max(100),
+    aliases: z.array(z.string()).max(30),
+    description: z.string().trim().max(500).nullable(),
+    is_active: z.boolean(),
+  })
+  .partial()
+  .strict();
 
 const patchSchema = z
   .object({
@@ -384,7 +396,27 @@ export function createApiApp(s: WebServices): Hono<Env> {
   });
 
   // ------------------------------------------------------------------ Proyectos
-  api.get('/projects', async (c) => c.json({ projects: await s.store.listProjects(true) }));
+  api.get('/projects', async (c) => {
+    const includeInactive = c.req.query('includeInactive') === 'true';
+    return c.json({ projects: await s.store.listProjects(!includeInactive) });
+  });
+
+  api.patch('/projects/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!isUuid(id)) return badRequest(c, 'ID inválido');
+    if (!(await s.store.getProject(id))) return c.json({ error: 'No encontrado' }, 404);
+    const parsed = projectPatchSchema.safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Datos inválidos', z.flattenError(parsed.error).fieldErrors);
+    const body = parsed.data;
+    const patch: ProjectPatch = {};
+    if (body.scope !== undefined) patch.scope = body.scope;
+    if (body.name !== undefined) patch.name = body.name;
+    if (body.aliases !== undefined) patch.aliases = [...new Set(body.aliases.map((a) => a.trim().toLowerCase()).filter(Boolean))];
+    if (body.description !== undefined) patch.description = body.description || null;
+    if (body.is_active !== undefined) patch.is_active = body.is_active;
+    const project = await s.store.updateProject(id, patch);
+    return c.json({ project });
+  });
 
   api.post('/projects', async (c) => {
     const parsed = z

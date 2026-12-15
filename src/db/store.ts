@@ -15,6 +15,7 @@ import type {
   NewItem,
   NewItemChunk,
   Project,
+  ProjectPatch,
   RawCapture,
   Reminder,
   ReminderStatus,
@@ -42,6 +43,8 @@ const PATCHABLE_ITEM_FIELDS: ReadonlyArray<keyof ItemPatch> = [
   'remind_at',
   'confidence',
 ];
+
+const PATCHABLE_PROJECT_FIELDS: ReadonlyArray<keyof ProjectPatch> = ['scope', 'name', 'aliases', 'description', 'is_active'];
 
 const ACTIVE_STATUSES = `('open', 'needs_review')`;
 
@@ -150,6 +153,33 @@ export class PgStore implements Store {
       [p.scope, p.name, p.slug, p.aliases, p.description ?? null],
     );
     return rows[0]!;
+  }
+
+  async getProject(id: string): Promise<Project | null> {
+    const { rows } = await this.pool.query<Project>('SELECT * FROM projects WHERE id = $1', [id]);
+    return rows[0] ?? null;
+  }
+
+  async updateProject(id: string, patch: ProjectPatch): Promise<Project> {
+    const sets: string[] = [];
+    const values: unknown[] = [id];
+    for (const field of PATCHABLE_PROJECT_FIELDS) {
+      if (patch[field] !== undefined) {
+        values.push(patch[field]);
+        sets.push(`${field} = $${values.length}`);
+      }
+    }
+    if (sets.length === 0) {
+      const current = await this.getProject(id);
+      if (!current) throw new Error(`Proyecto ${id} no encontrado`);
+      return current;
+    }
+    const { rows } = await this.pool.query<Project>(
+      `UPDATE projects SET ${sets.join(', ')} WHERE id = $1 RETURNING *`,
+      values,
+    );
+    if (!rows[0]) throw new Error(`Proyecto ${id} no encontrado`);
+    return rows[0];
   }
 
   // ---------------------------------------------------------------- Ítems

@@ -354,6 +354,62 @@ describe('Web App · modo token', () => {
     expect((await app.request('/api/projects', authed(json('POST', { scope: 'otro', name: 'X' })))).status).toBe(400);
   });
 
+  it('proyectos: GET filtra archivados salvo includeInactive=true', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const a = await store.createProject({ scope: 'work', name: 'Activo', slug: 'activo', aliases: [] });
+    const b = await store.createProject({ scope: 'personal', name: 'Viejo', slug: 'viejo', aliases: [] });
+    await store.updateProject(b.id, { is_active: false });
+    type List = { projects: Array<{ id: string; is_active: boolean }> };
+    const active = (await (await app.request('/api/projects', authed())).json()) as List;
+    expect(active.projects.map((p) => p.id)).toEqual([a.id]);
+    const all = (await (await app.request('/api/projects?includeInactive=true', authed())).json()) as List;
+    expect(all.projects.map((p) => p.id).sort()).toEqual([a.id, b.id].sort());
+    expect(all.projects.find((p) => p.id === b.id)?.is_active).toBe(false);
+  });
+
+  it('proyectos: PATCH edita, normaliza alias, archiva y reactiva', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const p = await store.createProject({ scope: 'work', name: 'Viejo', slug: 'viejo', aliases: ['x'] });
+    type One = { project: { name: string; slug: string; scope: string; aliases: string[]; description: string | null; is_active: boolean } };
+    const res = await app.request(
+      `/api/projects/${p.id}`,
+      authed(json('PATCH', { name: '  Nuevo  ', scope: 'personal', aliases: [' Foo ', 'FOO', 'bar', '  '], description: ' Desc ' })),
+    );
+    expect(res.status).toBe(200);
+    const { project } = (await res.json()) as One;
+    expect(project).toMatchObject({ name: 'Nuevo', slug: 'viejo', scope: 'personal', aliases: ['foo', 'bar'], description: 'Desc', is_active: true });
+
+    const archived = (await (await app.request(`/api/projects/${p.id}`, authed(json('PATCH', { is_active: false })))).json()) as One;
+    expect(archived.project.is_active).toBe(false);
+    expect(await store.listProjects(true)).toHaveLength(0);
+    const back = (await (await app.request(`/api/projects/${p.id}`, authed(json('PATCH', { is_active: true })))).json()) as One;
+    expect(back.project.is_active).toBe(true);
+    expect(back.project.name).toBe('Nuevo');
+
+    const cleared = (await (await app.request(`/api/projects/${p.id}`, authed(json('PATCH', { description: null })))).json()) as One;
+    expect(cleared.project.description).toBeNull();
+  });
+
+  it('proyectos: PATCH valida id, campos, existencia y CSRF', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const p = await store.createProject({ scope: 'work', name: 'P', slug: 'p', aliases: [] });
+    expect((await app.request('/api/projects/no-uuid', authed(json('PATCH', { name: 'X' })))).status).toBe(400);
+    expect((await app.request(`/api/projects/${p.id}`, authed(json('PATCH', { slug: 'otro' })))).status).toBe(400);
+    expect((await app.request(`/api/projects/${p.id}`, authed(json('PATCH', { scope: 'otro' })))).status).toBe(400);
+    expect((await app.request(`/api/projects/${p.id}`, authed(json('PATCH', { name: '   ' })))).status).toBe(400);
+    expect(
+      (await app.request('/api/projects/00000000-0000-4000-8000-000000000000', authed(json('PATCH', { name: 'X' })))).status,
+    ).toBe(404);
+    const csrf = await app.request(`/api/projects/${p.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_active: false }),
+      headers: { cookie: COOKIE, 'Content-Type': 'application/json' },
+    });
+    expect(csrf.status).toBe(403);
+    expect((await store.getProject(p.id))?.is_active).toBe(true);
+    expect((await store.getProject(p.id))?.slug).toBe('p');
+  });
+
   it('silencio: setea y limpia muted_until', async () => {
     const { app, store } = setup({ mode: 'token', token: TOKEN });
     const on = (await (await app.request('/api/silence', authed(json('POST', { hours: 2 })))).json()) as { mutedUntil: string };

@@ -469,6 +469,7 @@ async function renderPendientes(root, token) {
       ),
       h('span', { class: 'spacer' }),
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: st.showForm ? 'Cancelar' : '＋ Nuevo proyecto', onclick: () => ((st.showForm = !st.showForm), rerender()) }),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '⚙️ Proyectos', title: 'Gestionar proyectos', onclick: openProjectsManager }),
     ),
     h('div', { class: 'scroll-x' }, pill('Todos', ''), pill('Sin proyecto', 'none'), projects.map((p) => pill(`${p.scope === 'work' ? '💼' : '🏠'} ${p.name}`, p.id))),
   );
@@ -514,6 +515,191 @@ function projectForm() {
     name,
     h('button', { type: 'submit', class: 'btn btn-primary', text: 'Crear' }),
     h('div', { class: 'row' }, scope, aliases),
+  );
+  setTimeout(() => name.focus(), 0);
+  return form;
+}
+
+// ---------------------------------------------------------------------------
+// Gestión de proyectos (dentro del drawer)
+// ---------------------------------------------------------------------------
+
+const projectsMgr = { open: false, showArchived: false, editingId: null, list: [], token: 0 };
+
+async function openProjectsManager() {
+  drawerItemId = null;
+  projectsMgr.open = true;
+  projectsMgr.editingId = null;
+  lastFocus = document.activeElement;
+  $('#drawer-title').textContent = 'Gestionar proyectos';
+  clear($('#drawer-body')).append(h('div', { class: 'loading', text: 'Cargando…' }));
+  $('#drawer').hidden = false;
+  document.body.style.overflow = 'hidden';
+  await refreshProjectsManager();
+}
+
+async function refreshProjectsManager() {
+  const token = ++projectsMgr.token;
+  try {
+    const data = await api('/projects?includeInactive=true');
+    if (token !== projectsMgr.token || !projectsMgr.open) return;
+    projectsMgr.list = data.projects;
+    renderProjectsManager();
+  } catch (err) {
+    if (token !== projectsMgr.token || !projectsMgr.open) return;
+    clear($('#drawer-body')).append(h('div', { class: 'error-box', text: `⚠️ ${err.message}` }));
+  }
+}
+
+/** Aplica un PATCH a un proyecto y refresca proyectos, vista y gestor. */
+async function patchProject(id, body) {
+  const res = await api(`/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+  if (body.is_active === false && state.pendientes.projectId === id) state.pendientes.projectId = '';
+  await loadProjects();
+  rerender();
+  if (projectsMgr.open) await refreshProjectsManager();
+  return res.project;
+}
+
+async function setProjectActive(project, active) {
+  try {
+    await patchProject(project.id, { is_active: active });
+    if (active) toast(`♻️ “${truncate(project.name, 40)}” reactivado`);
+    else
+      toast(`🗄 “${truncate(project.name, 40)}” archivado`, {
+        label: 'Deshacer',
+        run: async () => {
+          try {
+            await patchProject(project.id, { is_active: true });
+            toast('↩️ Proyecto restaurado');
+          } catch (err) {
+            toastError(err);
+          }
+        },
+      });
+  } catch (err) {
+    toastError(err);
+  }
+}
+
+function renderProjectsManager() {
+  const body = clear($('#drawer-body'));
+  const visible = projectsMgr.list.filter((p) => projectsMgr.showArchived || p.is_active);
+  const archivedCount = projectsMgr.list.filter((p) => !p.is_active).length;
+
+  body.append(
+    h(
+      'div',
+      { class: 'pm-toolbar' },
+      h(
+        'label',
+        { class: 'pm-check' },
+        h('input', {
+          type: 'checkbox',
+          checked: projectsMgr.showArchived,
+          onchange: (e) => {
+            projectsMgr.showArchived = e.target.checked;
+            renderProjectsManager();
+          },
+        }),
+        h('span', { text: `Mostrar archivados${archivedCount ? ` (${archivedCount})` : ''}` }),
+      ),
+    ),
+  );
+
+  if (!visible.length) {
+    body.append(emptyState('🗂️', 'Todavía no hay proyectos.'));
+    return;
+  }
+
+  for (const [scope, label] of [
+    ['work', '💼 Trabajo'],
+    ['personal', '🏠 Personal'],
+  ]) {
+    const group = visible.filter((p) => p.scope === scope).sort((a, b) => Number(b.is_active) - Number(a.is_active) || a.name.localeCompare(b.name, 'es'));
+    if (!group.length) continue;
+    body.append(
+      h('h3', { class: 'subhead', text: `${label} · ${group.length}` }),
+      h('div', { class: 'pm-list' }, group.map((p) => (projectsMgr.editingId === p.id ? projectEditForm(p) : projectRow(p)))),
+    );
+  }
+}
+
+function projectRow(p) {
+  return h(
+    'div',
+    { class: `pm-row${p.is_active ? '' : ' is-archived'}` },
+    h(
+      'div',
+      { class: 'pm-main' },
+      h('div', { class: 'pm-name' }, h('strong', { text: p.name }), h('code', { class: 'pm-slug', text: p.slug }), p.is_active ? null : h('span', { class: 'pm-badge', text: 'Archivado' })),
+      p.description ? h('p', { class: 'pm-desc', text: p.description }) : null,
+      p.aliases?.length ? h('div', { class: 'pm-aliases' }, p.aliases.map((a) => h('span', { class: 'pm-alias', text: a }))) : null,
+    ),
+    h(
+      'div',
+      { class: 'pm-actions' },
+      h('button', {
+        type: 'button',
+        class: 'btn btn-sm',
+        text: 'Editar',
+        onclick: () => {
+          projectsMgr.editingId = p.id;
+          renderProjectsManager();
+        },
+      }),
+      p.is_active
+        ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-danger', text: 'Archivar', onclick: () => setProjectActive(p, false) })
+        : h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Reactivar', onclick: () => setProjectActive(p, true) }),
+    ),
+  );
+}
+
+function projectEditForm(p) {
+  const field = (label, control) => h('label', { class: 'field' }, h('span', { text: label }), control);
+  const name = h('input', { type: 'text', value: p.name, maxlength: '100', required: true });
+  const scope = h(
+    'select',
+    {},
+    h('option', { value: 'work', text: '💼 Trabajo', selected: p.scope === 'work' }),
+    h('option', { value: 'personal', text: '🏠 Personal', selected: p.scope === 'personal' }),
+  );
+  const aliases = h('input', { type: 'text', value: (p.aliases ?? []).join(', '), placeholder: 'alias1, alias2' });
+  const description = h('textarea', { rows: '2', maxlength: '500', value: p.description ?? '' });
+  const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary btn-sm', text: 'Guardar' });
+  const cancel = () => {
+    projectsMgr.editingId = null;
+    renderProjectsManager();
+  };
+  const form = h(
+    'form',
+    {
+      class: 'pm-row pm-edit',
+      autocomplete: 'off',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        saveBtn.disabled = true;
+        try {
+          projectsMgr.editingId = null;
+          await patchProject(p.id, {
+            name: name.value,
+            scope: scope.value,
+            aliases: aliases.value.split(',').map((a) => a.trim()).filter(Boolean),
+            description: description.value.trim() || null,
+          });
+          toast('🗂 Proyecto actualizado');
+        } catch (err) {
+          projectsMgr.editingId = p.id;
+          saveBtn.disabled = false;
+          toastError(err);
+        }
+      },
+    },
+    h('div', { class: 'pm-name' }, h('code', { class: 'pm-slug', text: p.slug })),
+    h('div', { class: 'field-grid' }, field('Nombre', name), field('Ámbito', scope)),
+    field('Alias (separados por coma)', aliases),
+    field('Descripción', description),
+    h('div', { class: 'pm-actions' }, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Cancelar', onclick: cancel }), saveBtn),
   );
   setTimeout(() => name.focus(), 0);
   return form;
@@ -776,6 +962,7 @@ let lastFocus = null;
 
 async function openDrawer(id) {
   drawerItemId = id;
+  projectsMgr.open = false;
   lastFocus = document.activeElement;
   const drawer = $('#drawer');
   const body = clear($('#drawer-body'));
@@ -794,6 +981,8 @@ async function openDrawer(id) {
 function closeDrawer() {
   $('#drawer').hidden = true;
   drawerItemId = null;
+  projectsMgr.open = false;
+  projectsMgr.editingId = null;
   document.body.style.overflow = '';
   lastFocus?.focus?.();
 }

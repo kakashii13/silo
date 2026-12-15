@@ -55,6 +55,8 @@ export type Project = {
   created_at: Date;
 };
 
+export type ProjectPatch = Partial<Pick<Project, 'scope' | 'name' | 'aliases' | 'description' | 'is_active'>>;
+
 export type Item = {
   id: string;
   capture_id: string | null;
@@ -229,6 +231,8 @@ export interface Store {
   // Proyectos
   listProjects(activeOnly?: boolean): Promise<Project[]>;
   createProject(p: { scope: Scope; name: string; slug: string; aliases: string[]; description?: string | null }): Promise<Project>;
+  getProject(id: string): Promise<Project | null>;
+  updateProject(id: string, patch: ProjectPatch): Promise<Project>;
 
   // Ítems
   insertItem(item: NewItem): Promise<Item>;
