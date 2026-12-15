@@ -6,6 +6,8 @@ Le mandás a tu bot lo que sea —texto, nota de voz, foto, captura, PDF, link o
 
 > Fase 1 (MVP).
 
+> 🗺️ Estado del proyecto y próximos pasos: ver [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
 ---
 
 ## Índice
@@ -83,7 +85,11 @@ src/
   reminders/               dispatcher.ts (cada minuto), rituals.ts (briefing, cierre, backup)
   search/                  rrf.ts (Reciprocal Rank Fusion), hybrid.ts
   queue/boss.ts            colas y schedules de pg-boss
-  http/server.ts           /health + webhook
+  http/server.ts           /health + webhook; api.ts (REST /api/*), auth.ts, web.ts (sirve dist/web)
+web/                       frontend React + TypeScript + Vite + Tailwind (se compila a dist/web)
+  src/views/               Hoy, Pendientes, Buscar, Revisar, Mapa e ítem (#item/:id)
+  src/lib/markdown.ts      helpers puros (índice, checklists GFM, enlaces seguros)
+docs/ROADMAP.md            estado y plan de etapas
 tests/                     suite vitest (fakes en memoria, sin red ni DB)
 ```
 
@@ -313,7 +319,7 @@ Todas las variables están documentadas en [`.env.example`](.env.example). Las m
 
 ### Web App (PWA)
 
-Silo sirve una Web App instalable de 4 vistas — **☀️ Hoy**, **📋 Pendientes**, **🔎 Buscar** (búsqueda híbrida + 💬 preguntar con RAG) y **🟡 Revisar** — más captura rápida (`N`), drawer de edición y atajos `1`–`4`, `/`, `Esc`. Usa el mismo servidor HTTP (sin dependencias nuevas) y una API REST en `/api/*`.
+Silo sirve una Web App instalable (React + TypeScript + Vite + Tailwind, compilada a archivos estáticos con nombres hasheados que Hono sirve desde `dist/web`) con 5 vistas — **Hoy**, **Pendientes**, **Buscar** (búsqueda híbrida + preguntar con RAG), **Revisar** y **Mapa** (grafo de conocimiento) — más una **página completa por ítem** (`#item/:id`) con lectura Markdown/GFM, checklists interactivos, índice automático, modos Leer / Editar / Dividida, propiedades y relacionados. Captura rápida (`N`), atajos `1`–`5`, `/`, `Esc` y `Ctrl/⌘ + S`. Las dependencias del frontend son sólo de build (`devDependencies`): el contenedor final no carga React ni Vite en memoria.
 
 Es **fail-closed**: con `WEB_AUTH_MODE=off` (default) no se monta nada y `/api/*` devuelve 404. Para activarla:
 
@@ -333,9 +339,12 @@ Las mutaciones exigen el header `X-Requested-With: fetch` (o Bearer) como defens
 pnpm install
 pnpm typecheck   # tsc estricto, 0 errores
 pnpm test        # vitest: atajos, ráfagas, RRF, horarios, prompts, pipeline, correcciones, dispatcher…
-pnpm build       # compila a dist/ y copia las migraciones SQL
+pnpm build       # compila el backend a dist/, copia las migraciones SQL y el frontend a dist/web
 pnpm migrate     # corre migraciones sin levantar el bot
+pnpm dev:web     # Vite con hot reload en :5173 (proxy de /api y /health a :3100)
 ```
+
+`pnpm test` sirve el frontend compilado: corré `pnpm build` (o `pnpm build:web`) antes.
 
 Los tests no necesitan red ni base: usan fakes en memoria del `Store`, del `Messenger` (Telegram) y del servicio de IA.
 

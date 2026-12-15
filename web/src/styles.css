@@ -1,0 +1,333 @@
+@import 'tailwindcss';
+
+/* ---------------------------------------------------------------------------
+   Tokens de diseño (compartidos con el Canvas del Mapa vía getComputedStyle).
+   Oscuro por defecto; [data-theme="light"] lo sobreescribe.
+   --------------------------------------------------------------------------- */
+:root {
+  color-scheme: dark;
+  --font: 'Inter', 'InterVariable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --bg: #0e1013;
+  --bg-elev: #15181d;
+  --bg-elev-2: #1b1f26;
+  --bg-hover: #20252d;
+  --border: #252a33;
+  --border-strong: #353c48;
+  --text: #e7e9ee;
+  --text-2: #a4abb8;
+  --text-3: #6d7584;
+  --accent: #8b9cff;
+  --accent-strong: #6f83ff;
+  --accent-fg: #0e1013;
+  --warn: #f2c063;
+  --danger: #ff7a7a;
+  --ok: #5fd49a;
+  --work: #7cb4ff;
+  --personal: #f0a6ca;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.25);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #fbfbfa;
+  --bg-elev: #ffffff;
+  --bg-elev-2: #f4f4f2;
+  --bg-hover: #efefec;
+  --border: #e6e6e2;
+  --border-strong: #d3d3cd;
+  --text: #1d1f23;
+  --text-2: #565b66;
+  --text-3: #8b909a;
+  --accent: #4f5fd6;
+  --accent-strong: #3e4ec4;
+  --accent-fg: #ffffff;
+  --warn: #b7791f;
+  --danger: #d64545;
+  --ok: #1f9d63;
+  --work: #2f74d0;
+  --personal: #c2558a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 24px rgb(0 0 0 / 0.08);
+}
+
+@theme inline {
+  --font-sans: var(--font);
+  --font-mono: var(--font-mono);
+  --color-canvas: var(--bg);
+  --color-surface: var(--bg-elev);
+  --color-surface-2: var(--bg-elev-2);
+  --color-hover: var(--bg-hover);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-fg: var(--text);
+  --color-fg-2: var(--text-2);
+  --color-fg-3: var(--text-3);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-fg: var(--accent-fg);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+  --color-work: var(--work);
+  --color-personal: var(--personal);
+  --shadow-pop: var(--shadow);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 15px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+  kbd {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    padding: 0.05rem 0.35rem;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    color: var(--text-3);
+    background: var(--bg-elev-2);
+  }
+}
+
+@layer components {
+  .input {
+    width: 100%;
+    background: var(--bg-elev-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 0.45rem 0.7rem;
+    font-size: 0.9rem;
+    transition:
+      border-color 120ms,
+      box-shadow 120ms;
+  }
+  .input:hover {
+    border-color: var(--border-strong);
+  }
+  .input:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+  select.input {
+    appearance: none;
+    padding-right: 1.8rem;
+    background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+    background-position:
+      calc(100% - 14px) 52%,
+      calc(100% - 9px) 52%;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+  .card-leaving {
+    opacity: 0;
+    transform: translateX(12px);
+    transition:
+      opacity 200ms,
+      transform 200ms;
+  }
+  .scroll-x {
+    display: flex;
+    gap: 0.4rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .scroll-x::-webkit-scrollbar {
+    display: none;
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Lectura Markdown (editorial)
+   --------------------------------------------------------------------------- */
+.prose-silo {
+  font-size: 1rem;
+  line-height: 1.75;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.prose-silo > :first-child {
+  margin-top: 0;
+}
+.prose-silo > :last-child {
+  margin-bottom: 0;
+}
+.prose-silo p {
+  margin: 0.85em 0;
+}
+.prose-silo h1,
+.prose-silo h2,
+.prose-silo h3,
+.prose-silo h4,
+.prose-silo h5,
+.prose-silo h6 {
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  scroll-margin-top: 5.5rem;
+  color: var(--text);
+}
+.prose-silo h1 {
+  font-size: 1.55rem;
+  margin: 1.8em 0 0.6em;
+}
+.prose-silo h2 {
+  font-size: 1.28rem;
+  margin: 1.7em 0 0.55em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+.prose-silo h3 {
+  font-size: 1.08rem;
+  margin: 1.5em 0 0.45em;
+}
+.prose-silo h4,
+.prose-silo h5,
+.prose-silo h6 {
+  font-size: 0.98rem;
+  margin: 1.3em 0 0.4em;
+  color: var(--text-2);
+}
+.prose-silo a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-underline-offset: 3px;
+}
+.prose-silo a:hover {
+  text-decoration-color: var(--accent);
+}
+.prose-silo strong {
+  font-weight: 650;
+}
+.prose-silo ul,
+.prose-silo ol {
+  margin: 0.7em 0;
+  padding-left: 1.5em;
+}
+.prose-silo ul {
+  list-style: disc;
+}
+.prose-silo ol {
+  list-style: decimal;
+}
+.prose-silo li {
+  margin: 0.25em 0;
+}
+.prose-silo li > ul,
+.prose-silo li > ol {
+  margin: 0.2em 0;
+}
+.prose-silo li::marker {
+  color: var(--text-3);
+}
+.prose-silo li.task-list-item {
+  list-style: none;
+  position: relative;
+}
+.prose-silo ul.contains-task-list {
+  padding-left: 0.4em;
+}
+.prose-silo ul.contains-task-list ul.contains-task-list {
+  padding-left: 1.5em;
+}
+.prose-silo blockquote {
+  margin: 1em 0;
+  padding: 0.2em 1em;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-2);
+}
+.prose-silo hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 2em 0;
+}
+.prose-silo :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.1em 0.35em;
+}
+.prose-silo pre {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.6;
+}
+.prose-silo pre code {
+  font-family: inherit;
+}
+.prose-silo table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.prose-silo th,
+.prose-silo td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+.prose-silo th {
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--bg-elev-2);
+  border-bottom-color: var(--border-strong);
+  white-space: nowrap;
+}
+.prose-silo tr:last-child td {
+  border-bottom: 0;
+}
+.prose-silo del {
+  color: var(--text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

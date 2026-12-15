@@ -1,0 +1,238 @@
+// Tarjeta de ítem: check, título, resumen/extracto, metadatos y posponer discreto.
+import { AlarmClock, AlertTriangle, CalendarDays, Check, Flame, FolderClosed, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { patchItem } from '../lib/api';
+import { useApp } from '../lib/app';
+import { dayDiff, formatWhen, itemDate, KIND_LABELS, SCOPE_LABELS, SNOOZE_OPTIONS, snippet, truncate } from '../lib/format';
+import { openItem } from '../lib/router';
+import type { Item, QuickDate } from '../lib/types';
+import { useToast } from './Toast';
+import { Badge, cx, KIND_ICONS, SCOPE_ICONS } from './ui';
+
+export function ItemMeta({ item, showScope = true }: { item: Item; showScope?: boolean }) {
+  const { projectName } = useApp();
+  const date = itemDate(item);
+  const pname = projectName(item.project_id);
+  const KindIcon = KIND_ICONS[item.kind];
+  const overdue = date ? new Date(date).getTime() < Date.now() && item.status !== 'done' : false;
+  const today = date && !overdue ? dayDiff(new Date(date)) === 0 : false;
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.78rem] text-fg-3">
+      <span className="inline-flex items-center gap-1">
+        <KindIcon className="size-3.5" aria-hidden />
+        {KIND_LABELS[item.kind]}
+      </span>
+      {showScope ? (
+        <span className={cx('inline-flex items-center gap-1', item.scope === 'work' ? 'text-work' : 'text-personal')}>
+          <span className={cx('size-1.5 rounded-full', item.scope === 'work' ? 'bg-work' : 'bg-personal')} aria-hidden />
+          {SCOPE_LABELS[item.scope]}
+        </span>
+      ) : null}
+      {pname ? (
+        <span className="inline-flex min-w-0 items-center gap-1">
+          <FolderClosed className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate">{pname}</span>
+        </span>
+      ) : null}
+      {date ? (
+        <time dateTime={date} className={cx('inline-flex items-center gap-1 font-medium', overdue ? 'text-danger' : today ? 'text-warn' : 'text-fg-2')}>
+          {overdue ? <AlertTriangle className="size-3.5" aria-hidden /> : <CalendarDays className="size-3.5" aria-hidden />}
+          {formatWhen(date)}
+        </time>
+      ) : null}
+      {item.priority === 'high' ? (
+        <span className="inline-flex items-center gap-1 text-danger">
+          <Flame className="size-3.5" aria-hidden />
+          Alta
+        </span>
+      ) : null}
+      {item.status === 'needs_review' ? <Badge tone="warn">Revisar</Badge> : null}
+      {item.tags?.length ? <span className="truncate">{item.tags.map((t) => `#${t}`).join(' ')}</span> : null}
+    </div>
+  );
+}
+
+function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const { toast, toastError } = useToast();
+  const { bump } = useApp();
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  const run = async (opt: QuickDate, label: string) => {
+    setOpen(false);
+    try {
+      await patchItem(item.id, { snooze: opt });
+      toast(`Pospuesto · ${label}`);
+      bump();
+      onDone();
+    } catch (err) {
+      toastError(err);
+    }
+  };
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        title="Posponer"
+        aria-label="Posponer"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        className={cx(
+          'grid size-8 place-items-center rounded-lg text-fg-3 transition hover:bg-hover hover:text-fg',
+          open ? 'bg-hover text-fg' : 'md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100',
+        )}
+      >
+        <AlarmClock className="size-4" aria-hidden />
+      </button>
+      {open ? (
+        <div role="menu" className="absolute top-9 right-0 z-30 w-44 rounded-xl border border-line bg-surface p-1 shadow-pop" onClick={(e) => e.stopPropagation()}>
+          <div className="px-2.5 pt-1.5 pb-1 text-[0.72rem] font-semibold tracking-wide text-fg-3 uppercase">Posponer</div>
+          {SNOOZE_OPTIONS.map(([opt, label]) => (
+            <button key={opt} type="button" role="menuitem" className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-2 hover:bg-hover hover:text-fg" onClick={() => run(opt, label)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ItemCard({ item, snooze = true, showScope = true, excerpt = null }: { item: Item; snooze?: boolean; showScope?: boolean; excerpt?: string | null }) {
+  const { bump } = useApp();
+  const { toast, toastError } = useToast();
+  const [leaving, setLeaving] = useState(false);
+  const [checked, setChecked] = useState(item.status === 'done');
+  const actionable = item.status === 'open' || item.status === 'needs_review';
+  const canSnooze = snooze && actionable && (item.kind === 'task' || item.kind === 'reminder' || Boolean(itemDate(item)));
+
+  const toggle = async () => {
+    if (item.status === 'done') {
+      try {
+        await patchItem(item.id, { status: 'open' });
+        toast('Reabierto');
+        bump();
+      } catch (err) {
+        toastError(err);
+      }
+      return;
+    }
+    const prev = item.status;
+    setChecked(true);
+    setLeaving(true);
+    try {
+      await patchItem(item.id, { status: 'done' });
+      toast(`Hecho · ${truncate(item.title, 40)}`, {
+        label: 'Deshacer',
+        run: async () => {
+          try {
+            await patchItem(item.id, { status: prev });
+            toast('Restaurado');
+            bump();
+          } catch (err) {
+            toastError(err);
+          }
+        },
+      });
+      window.setTimeout(bump, 200);
+    } catch (err) {
+      setChecked(false);
+      setLeaving(false);
+      toastError(err);
+    }
+  };
+
+  const summary = item.summary && item.summary.trim() !== item.title.trim() ? item.summary : null;
+
+  return (
+    <article
+      data-id={item.id}
+      className={cx(
+        'group relative flex items-start gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 transition-[border-color,background-color,opacity,transform] hover:border-line-strong',
+        item.priority === 'high' && actionable && 'border-l-2 border-l-danger',
+        leaving && 'card-leaving',
+      )}
+    >
+      <button
+        type="button"
+        onClick={toggle}
+        title={checked ? 'Reabrir' : 'Marcar hecho'}
+        aria-label={checked ? 'Reabrir' : 'Marcar hecho'}
+        className={cx(
+          'mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] transition-colors',
+          checked ? 'border-ok bg-ok text-canvas' : 'border-line-strong text-transparent hover:border-ok hover:text-ok',
+        )}
+      >
+        {checked && item.status === 'done' ? <RotateCcw className="size-3" aria-hidden /> : <Check className="size-3" strokeWidth={3} aria-hidden />}
+      </button>
+      <div
+        role="link"
+        tabIndex={0}
+        className="min-w-0 flex-1 cursor-pointer outline-none"
+        onClick={() => openItem(item.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') openItem(item.id);
+        }}
+      >
+        <div className={cx('leading-snug font-medium text-fg', item.status === 'done' && 'text-fg-3 line-through decoration-fg-3/50')}>{item.title}</div>
+        {excerpt ? (
+          <div className="mt-1.5 line-clamp-2 border-l-2 border-accent/50 pl-2.5 text-[0.82rem] text-fg-2 italic" title="Fragmento donde coincidió la búsqueda">
+            {snippet(excerpt)}
+          </div>
+        ) : null}
+        {summary ? <div className="mt-0.5 line-clamp-2 text-[0.85rem] text-fg-2">{summary}</div> : null}
+        <ItemMeta item={item} showScope={showScope} />
+      </div>
+      {canSnooze ? <SnoozeMenu item={item} onDone={() => undefined} /> : null}
+    </article>
+  );
+}
+
+export function ItemList({ items, ...opts }: { items: Item[]; snooze?: boolean; showScope?: boolean; excerpts?: Record<string, string[]> }) {
+  const { excerpts, ...rest } = opts;
+  return (
+    <div className="flex flex-col gap-2">
+      {items.map((i) => (
+        <ItemCard key={i.id} item={i} {...rest} excerpt={excerpts?.[i.id]?.[0] ?? null} />
+      ))}
+    </div>
+  );
+}
+
+/** Agrupa por ámbito cuando el filtro global es "Todo". */
+export function GroupedByScope({ items, snooze = true }: { items: Item[]; snooze?: boolean }) {
+  const { scope } = useApp();
+  if (scope !== 'all') return <ItemList items={items} snooze={snooze} showScope={false} />;
+  return (
+    <div className="flex flex-col gap-4">
+      {(['work', 'personal'] as const).map((sc) => {
+        const list = items.filter((i) => i.scope === sc);
+        if (!list.length) return null;
+        const Icon = SCOPE_ICONS[sc];
+        return (
+          <div key={sc}>
+            <div className={cx('mb-2 flex items-center gap-1.5 text-[0.8rem] font-medium', sc === 'work' ? 'text-work' : 'text-personal')}>
+              <Icon className="size-3.5" aria-hidden />
+              {SCOPE_LABELS[sc]}
+            </div>
+            <ItemList items={list} snooze={snooze} showScope={false} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}

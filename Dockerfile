@@ -13,11 +13,12 @@ FROM base AS deps
 COPY package.json pnpm-lock.yaml ./
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 
-# ---------- build ----------
+# ---------- build (backend con tsc + frontend con Vite → dist/web) ----------
 FROM deps AS build
-COPY tsconfig.json tsconfig.build.json ./
+COPY tsconfig.json tsconfig.build.json vite.config.ts ./
 COPY scripts ./scripts
 COPY src ./src
+COPY web ./web
 RUN pnpm build \
  && pnpm prune --prod --ignore-scripts
 

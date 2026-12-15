@@ -81,10 +81,16 @@ describe('Web App · modo token', () => {
     expect(shell.headers.get('content-type')).toContain('text/html');
     expect(shell.headers.get('content-security-policy')).toContain("script-src 'self'");
     expect(shell.headers.get('x-frame-options')).toBe('DENY');
-    expect(await shell.text()).toContain('<script type="module" src="/app.js"></script>');
-    for (const asset of ['/app.js', '/graph.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/sw.js']) {
-      expect((await app.request(asset)).status, asset).toBe(200);
+    expect(shell.headers.get('cache-control')).toBe('no-cache');
+    expect(await shell.text()).toMatch(/<script type="module" crossorigin src="\/assets\/index-[\w-]+\.js"><\/script>/);
+    for (const asset of ['/index.html', '/manifest.webmanifest', '/icon.svg', '/sw.js']) {
+      const res = await app.request(asset);
+      expect(res.status, asset).toBe(200);
+      expect(res.headers.get('cache-control'), asset).toBe('no-cache');
     }
+    expect((await app.request('/sw.js')).headers.get('service-worker-allowed')).toBe('/');
+    // El frontend viejo (src/web) ya no se sirve.
+    expect((await app.request('/app.js')).status).toBe(404);
     expect((await app.request('/health')).status).toBe(200);
   });
 
@@ -358,16 +364,42 @@ describe('Web App · modo token', () => {
     expect((await app.request('/api/graph')).status).toBe(401);
   });
 
-  it('shell: /graph.js se sirve como JS y la navegación incluye el Mapa', async () => {
+  it('shell: index.html referencia assets hasheados que se sirven inmutables con su content-type', async () => {
     const { app } = setup({ mode: 'token', token: TOKEN });
-    const js = await app.request('/graph.js');
-    expect(js.status).toBe(200);
-    expect(js.headers.get('content-type')).toContain('text/javascript');
-    expect(await js.text()).toContain('export function mountGraph');
     const html = await (await app.request('/')).text();
-    expect(html).toContain('href="#mapa"');
+    const js = /src="(\/assets\/index-[\w-]+\.js)"/.exec(html)?.[1];
+    const css = /href="(\/assets\/index-[\w-]+\.css)"/.exec(html)?.[1];
+    expect(js).toBeTruthy();
+    expect(css).toBeTruthy();
+    expect(html).not.toMatch(/<script>(?!<\/script>)/); // sin scripts inline (CSP script-src 'self')
+
+    const jsRes = await app.request(js!);
+    expect(jsRes.status).toBe(200);
+    expect(jsRes.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
+    expect(jsRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(jsRes.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect((await jsRes.text()).length).toBeGreaterThan(1000);
+
+    const cssRes = await app.request(css!);
+    expect(cssRes.status).toBe(200);
+    expect(cssRes.headers.get('content-type')).toBe('text/css; charset=utf-8');
+    expect(cssRes.headers.get('cache-control')).toContain('immutable');
+
     const sw = await (await app.request('/sw.js')).text();
-    expect(sw).toContain("'/graph.js'");
+    expect(sw).toContain("'silo-shell-v5'");
+    expect(sw).toContain("'/api/'");
+  });
+
+  it('assets: rechaza path traversal, extensiones fuera de lista blanca y archivos inexistentes', async () => {
+    const { app } = setup({ mode: 'token', token: TOKEN });
+    for (const bad of ['/assets/..%2F..%2Fpackage.json', '/assets/..%2Findex.html', '/assets/%2E%2E%2Fsw.js', '/assets/.env']) {
+      expect((await app.request(bad)).status, bad).toBe(400);
+    }
+    for (const ext of ['/assets/index.html', '/assets/x.map', '/assets/evil.mjs', '/assets/archivo', '/assets/a.JS.exe']) {
+      expect((await app.request(ext)).status, ext).toBe(400);
+    }
+    expect((await app.request('/assets/no-existe-123.js')).status).toBe(404);
+    expect((await app.request('/assets/sub/dir.js')).status).toBe(404); // fuera del patrón /assets/:file
   });
 
   it('captura web: crea raw_capture sin chat_id, encola y permite polling', async () => {
@@ -596,17 +628,32 @@ describe('Web App · modo cloudflare', () => {
   it('sin JWT: shell y API 401, /health 200', async () => {
     const { app } = setup(cfAuth);
     expect((await app.request('/')).status).toBe(401);
-    expect((await app.request('/app.js')).status).toBe(401);
+    expect((await app.request('/sw.js')).status).toBe(401);
+    expect((await app.request('/icon.svg')).status).toBe(401);
     expect((await app.request('/api/overview')).status).toBe(401);
     expect((await app.request('/api/overview', { headers: { 'Cf-Access-Jwt-Assertion': 'basura.basura.basura' } })).status).toBe(401);
     expect((await app.request('/health')).status).toBe(200);
   });
 
+  it('assets hasheados: fail-closed sin JWT o con JWT inválido (antes de validar la ruta)', async () => {
+    const { app } = setup(cfAuth);
+    const html = await (await app.request('/', { headers: { 'Cf-Access-Jwt-Assertion': jwt() } })).text();
+    const js = /src="(\/assets\/index-[\w-]+\.js)"/.exec(html)?.[1];
+    expect(js).toBeTruthy();
+    expect((await app.request(js!)).status).toBe(401);
+    expect((await app.request(js!, { headers: { 'Cf-Access-Jwt-Assertion': 'basura.basura.basura' } })).status).toBe(401);
+    expect((await app.request('/assets/..%2F..%2Fpackage.json')).status).toBe(401);
+    expect((await app.request('/assets/no-existe.js')).status).toBe(401);
+  });
+
   it('con Cf-Access-Jwt-Assertion válido: 200 en shell y API, email en status', async () => {
     const { app } = setup(cfAuth);
     const headers = { 'Cf-Access-Jwt-Assertion': jwt() };
-    expect((await app.request('/', { headers })).status).toBe(200);
+    const shell = await app.request('/', { headers });
+    expect(shell.status).toBe(200);
     expect((await app.request('/api/overview', { headers })).status).toBe(200);
+    const js = /src="(\/assets\/index-[\w-]+\.js)"/.exec(await shell.text())?.[1];
+    expect((await app.request(js!, { headers })).status).toBe(200);
     expect(await (await app.request('/api/auth/status', { headers })).json()).toEqual({ mode: 'cloudflare', authenticated: true, email: 'yo@example.com' });
     expect((await app.request('/api/auth/login', json('POST', { token: 'x' }))).status).toBe(404);
   });

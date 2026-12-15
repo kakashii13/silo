@@ -1,7 +1,9 @@
-// Service Worker de Silo: network-first para el shell, con fallback offline.
-// Nunca intercepta /api/*, /telegram/* ni /health.
-const CACHE = 'silo-shell-v4';
-const SHELL = ['/', '/styles.css', '/app.js', '/graph.js', '/manifest.webmanifest', '/icon.svg'];
+// Service Worker de Silo (Web 2.0).
+// - Nunca intercepta /api/*, /telegram/* ni /health.
+// - /assets/* (hasheados e inmutables): cache-first; sólo guarda respuestas 200 'basic'.
+// - / y el resto del shell: network-first con fallback offline.
+const CACHE = 'silo-shell-v5';
+const SHELL = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -14,6 +16,7 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  // Borra cachés viejos (silo-shell-v1..v4) y cualquier otro distinto del actual.
   event.waitUntil(
     caches
       .keys()
@@ -22,17 +25,39 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function cacheable(res) {
+  return res && res.status === 200 && res.type === 'basic';
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/telegram/') || url.pathname === '/health') return;
+  const path = url.pathname;
+  if (path.startsWith('/api/') || path.startsWith('/telegram/') || path === '/health') return;
+
+  if (path.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(req).then(
+        (hit) =>
+          hit ||
+          fetch(req).then((res) => {
+            if (cacheable(res)) {
+              const copy = res.clone();
+              caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => undefined);
+            }
+            return res;
+          }),
+      ),
+    );
+    return;
+  }
 
   event.respondWith(
     fetch(req)
       .then((res) => {
-        if (res.ok && res.type === 'basic') {
+        if (cacheable(res)) {
           const copy = res.clone();
           caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => undefined);
         }
