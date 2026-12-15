@@ -77,6 +77,28 @@ export const configSchema = z
     BACKUP_CRON: z.string().default('0 3 * * *'),
     BACKUP_RETENTION_DAYS: z.coerce.number().int().positive().default(14),
     LINK_FETCH_ENABLED: boolish.default(true),
+
+    // Web App (PWA)
+    WEB_AUTH_MODE: z.enum(['off', 'token', 'cloudflare', 'none']).default('off'),
+    WEB_TOKEN: z.preprocess(emptyToUndefined, z.string().min(16, 'WEB_TOKEN debe tener al menos 16 caracteres').optional()),
+    CF_ACCESS_TEAM_DOMAIN: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .min(3)
+        .transform((s) => s.replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim())
+        .optional(),
+    ),
+    CF_ACCESS_AUD: z.preprocess(emptyToUndefined, z.string().min(10).optional()),
+    CF_ACCESS_ALLOWED_EMAILS: z
+      .string()
+      .default('')
+      .transform((s) =>
+        s
+          .split(',')
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean),
+      ),
   })
   .superRefine((cfg, ctx) => {
     if (cfg.LLM_PROVIDER === 'gemini' && !cfg.GEMINI_API_KEY) {
@@ -87,6 +109,15 @@ export const configSchema = z
     }
     if (cfg.WORK_DAYS.length === 0) {
       ctx.addIssue({ code: 'custom', path: ['WORK_DAYS'], message: 'WORK_DAYS debe tener al menos un día (1=lunes … 7=domingo)' });
+    }
+    if (cfg.WEB_AUTH_MODE === 'token' && !cfg.WEB_TOKEN) {
+      ctx.addIssue({ code: 'custom', path: ['WEB_TOKEN'], message: 'WEB_TOKEN es obligatorio con WEB_AUTH_MODE=token' });
+    }
+    if (cfg.WEB_AUTH_MODE === 'cloudflare' && !cfg.CF_ACCESS_TEAM_DOMAIN) {
+      ctx.addIssue({ code: 'custom', path: ['CF_ACCESS_TEAM_DOMAIN'], message: 'CF_ACCESS_TEAM_DOMAIN es obligatorio con WEB_AUTH_MODE=cloudflare' });
+    }
+    if (cfg.WEB_AUTH_MODE === 'cloudflare' && !cfg.CF_ACCESS_AUD) {
+      ctx.addIssue({ code: 'custom', path: ['CF_ACCESS_AUD'], message: 'CF_ACCESS_AUD es obligatorio con WEB_AUTH_MODE=cloudflare' });
     }
   });
 

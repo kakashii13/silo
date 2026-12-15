@@ -2,8 +2,10 @@ import type {
   Attachment,
   CaptureStatus,
   Correction,
+  DashboardStats,
   DueReminder,
   Item,
+  ItemListFilter,
   ItemPatch,
   NewAttachment,
   NewCapture,
@@ -112,6 +114,19 @@ export class PgStore implements Store {
 
   async linkAttachmentsToItem(captureId: string, itemId: string): Promise<void> {
     await this.pool.query('UPDATE attachments SET item_id = $2 WHERE capture_id = $1 AND item_id IS NULL', [captureId, itemId]);
+  }
+
+  async listAttachmentsByItem(itemId: string): Promise<Attachment[]> {
+    const { rows } = await this.pool.query<Attachment>(
+      'SELECT * FROM attachments WHERE item_id = $1 ORDER BY created_at, id',
+      [itemId],
+    );
+    return rows;
+  }
+
+  async getAttachment(id: string): Promise<Attachment | null> {
+    const { rows } = await this.pool.query<Attachment>('SELECT * FROM attachments WHERE id = $1', [id]);
+    return rows[0] ?? null;
   }
 
   // ---------------------------------------------------------------- Proyectos
@@ -269,6 +284,47 @@ export class PgStore implements Store {
     return rows[0]?.n ?? 0;
   }
 
+  async listItems(filter: ItemListFilter = {}): Promise<Item[]> {
+    const where: string[] = [];
+    const values: unknown[] = [];
+    const param = (v: unknown) => {
+      values.push(v);
+      return `$${values.length}`;
+    };
+    if (filter.status === 'active') where.push(`status IN ${ACTIVE_STATUSES}`);
+    else if (filter.status) where.push(`status = ${param(filter.status)}`);
+    else where.push(`status <> 'archived'`);
+    if (filter.scope) where.push(`scope = ${param(filter.scope)}`);
+    if (filter.kind) where.push(`kind = ${param(filter.kind)}`);
+    if (filter.projectId === 'none') where.push('project_id IS NULL');
+    else if (filter.projectId) where.push(`project_id = ${param(filter.projectId)}::uuid`);
+    const order =
+      filter.sort === 'recent'
+        ? 'created_at DESC, id'
+        : filter.status === 'done'
+        ? 'updated_at DESC'
+        : `COALESCE(due_at, remind_at) ASC NULLS LAST, priority = 'high' DESC, updated_at DESC`;
+    const limit = clampLimit(filter.limit);
+    const { rows } = await this.pool.query<Item>(
+      `SELECT ${ITEM_COLUMNS} FROM items WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${param(limit)}`,
+      values,
+    );
+    return rows;
+  }
+
+  async getStats(sinceDayStart: Date): Promise<DashboardStats> {
+    const { rows } = await this.pool.query<DashboardStats>(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'open' AND kind IN ('task', 'reminder'))::int AS "openTasks",
+         COUNT(*) FILTER (WHERE status = 'needs_review')::int AS "needsReview",
+         COUNT(*) FILTER (WHERE status = 'done' AND updated_at >= $1)::int AS "doneToday",
+         COUNT(*) FILTER (WHERE status IN ${ACTIVE_STATUSES})::int AS "totalActive"
+       FROM items`,
+      [sinceDayStart],
+    );
+    return rows[0] ?? { openTasks: 0, needsReview: 0, doneToday: 0, totalActive: 0 };
+  }
+
   // ---------------------------------------------------------------- Búsqueda
   async fullTextSearch(query: string, limit: number): Promise<SearchHit[]> {
     const { rows } = await this.pool.query<{ id: string; score: number }>(
@@ -411,6 +467,12 @@ export class PgStore implements Store {
     await this.pool.query('SELECT 1');
     return true;
   }
+}
+
+/** Acota el LIMIT de listados a 1..100 (default 50). */
+export function clampLimit(limit: number | undefined, fallback = 50): number {
+  if (limit === undefined || !Number.isFinite(limit)) return fallback;
+  return Math.min(100, Math.max(1, Math.trunc(limit)));
 }
 
 /** row_to_json devuelve fechas como string: las convertimos de nuevo a Date. */

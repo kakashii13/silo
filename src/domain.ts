@@ -170,6 +170,23 @@ export type NewCapture = {
   forwarded_meta: CaptureMeta;
 };
 
+export type ItemListFilter = {
+  scope?: Scope;
+  kind?: Kind;
+  status?: ItemStatus | 'active';
+  projectId?: string | 'none';
+  limit?: number;
+  /** 'recent' ordena por creación descendente (vista Recientes). */
+  sort?: 'due' | 'recent';
+};
+
+export type DashboardStats = {
+  openTasks: number;
+  needsReview: number;
+  doneToday: number;
+  totalActive: number;
+};
+
 /** Contrato de persistencia usado por el pipeline, bot y rituales. */
 export interface Store {
   // Capturas
@@ -182,6 +199,8 @@ export interface Store {
   listAttachments(captureId: string): Promise<Attachment[]>;
   updateAttachment(id: string, patch: { extracted_text?: string | null; metadata?: Record<string, unknown> }): Promise<void>;
   linkAttachmentsToItem(captureId: string, itemId: string): Promise<void>;
+  listAttachmentsByItem(itemId: string): Promise<Attachment[]>;
+  getAttachment(id: string): Promise<Attachment | null>;
 
   // Proyectos
   listProjects(activeOnly?: boolean): Promise<Project[]>;
@@ -204,6 +223,8 @@ export interface Store {
   listPending(scope?: Scope, limit?: number): Promise<Item[]>;
   listNeedsReview(limit?: number): Promise<Item[]>;
   countNeedsReview(since?: Date): Promise<number>;
+  listItems(filter?: ItemListFilter): Promise<Item[]>;
+  getStats(sinceDayStart: Date): Promise<DashboardStats>;
 
   // Búsqueda
   fullTextSearch(query: string, limit: number): Promise<SearchHit[]>;

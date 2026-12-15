@@ -1,0 +1,475 @@
+// API REST de la Web App (montada en /api). Toda ruta salvo /auth/* exige autenticación.
+import { readFile } from 'node:fs/promises';
+import { basename, resolve, sep } from 'node:path';
+import { Hono, type Context } from 'hono';
+import type { Logger } from 'pino';
+import { z } from 'zod';
+import { buildAnswerPrompt } from '../ai/prompts.js';
+import type { AiService } from '../ai/service.js';
+import { slugify } from '../bot/commands.js';
+import { buildGcalUrl, itemDate } from '../bot/format.js';
+import {
+  ITEM_STATUSES,
+  KINDS,
+  PRIORITIES,
+  SCOPES,
+  type Item,
+  type ItemListFilter,
+  type ItemPatch,
+  type NewAttachment,
+  type Scope,
+  type Store,
+} from '../domain.js';
+import { extractUrls, parseShortcuts } from '../ingest/shortcuts.js';
+import type { Messenger } from '../messenger.js';
+import { applyItemChange, refreshReceipt, type CorrectionDeps } from '../pipeline/corrections.js';
+import { getMutedUntil, MUTED_UNTIL_KEY } from '../reminders/dispatcher.js';
+import { hybridSearch } from '../search/hybrid.js';
+import { endOfDay, parseLocalDateTime, QUICK_DATE_OPTIONS, resolveQuickDate, startOfDay, type QuickDateOption } from '../time.js';
+import { passesCsrfCheck, type AuthIdentity, type WebAuthenticator } from './auth.js';
+
+export interface WebServices {
+  auth: WebAuthenticator;
+  store: Store;
+  ai: AiService;
+  messenger: Messenger;
+  logger: Logger;
+  config: { timezone: string; confidenceThreshold: number; dataDir: string };
+  enqueueCapture: (captureId: string) => Promise<unknown>;
+  now: () => Date;
+}
+
+type Env = { Variables: { identity: AuthIdentity } };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v: string | undefined): v is string => Boolean(v && UUID_RE.test(v));
+
+const VIEWS = ['hoy', 'pendientes', 'revisar', 'recientes'] as const;
+const quickDate = z.enum(QUICK_DATE_OPTIONS as unknown as [QuickDateOption, ...QuickDateOption[]]);
+const nullableDate = z.string().trim().max(40).nullable();
+const stringList = z.array(z.string().trim().max(80)).max(30);
+
+const patchSchema = z
+  .object({
+    scope: z.enum(SCOPES),
+    kind: z.enum(KINDS),
+    status: z.enum(ITEM_STATUSES),
+    title: z.string().trim().min(1).max(200),
+    summary: z.string().max(2_000).nullable(),
+    body_md: z.string().max(50_000).nullable(),
+    priority: z.enum(PRIORITIES),
+    project_id: z.string().regex(UUID_RE).nullable(),
+    tags: stringList,
+    people: stringList,
+    due_at: nullableDate,
+    remind_at: nullableDate,
+    confirm: z.boolean(),
+    quickDate,
+    snooze: quickDate,
+  })
+  .partial()
+  .strict();
+
+const listQuerySchema = z.object({
+  view: z.enum(VIEWS).optional(),
+  scope: z.enum(SCOPES).optional(),
+  kind: z.enum(KINDS).optional(),
+  status: z.enum([...ITEM_STATUSES, 'active']).optional(),
+  projectId: z.union([z.literal('none'), z.string().regex(UUID_RE)]).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+const DANGEROUS_MIME_RE = /html|svg|javascript|ecmascript|xml/i;
+
+async function readJson(c: Context): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    return undefined;
+  }
+}
+
+function badRequest(c: Context, error: string, details?: unknown) {
+  return c.json({ error, ...(details ? { details } : {}) }, 400);
+}
+
+function normalizeList(list: string[], lower: boolean): string[] {
+  const out = list.map((t) => t.replace(/^#/, '').trim()).filter(Boolean).map((t) => (lower ? t.toLowerCase() : t));
+  return [...new Set(out)];
+}
+
+export function createApiApp(s: WebServices): Hono<Env> {
+  const api = new Hono<Env>();
+  const tz = s.config.timezone;
+  const correctionDeps: CorrectionDeps = {
+    store: s.store,
+    messenger: s.messenger,
+    logger: s.logger,
+    config: { timezone: tz, confidenceThreshold: s.config.confidenceThreshold },
+    now: s.now,
+  };
+  const gcal = (item: Item) => buildGcalUrl(item, tz);
+
+  api.onError((err, c) => {
+    s.logger.error({ err, path: c.req.path }, 'Error en la API web');
+    return c.json({ error: 'Error interno' }, 500);
+  });
+  api.notFound((c) => c.json({ error: 'No encontrado' }, 404));
+
+  // ------------------------------------------------------------------ Auth (sin sesión requerida)
+  api.get('/auth/status', async (c) => {
+    const id = await s.auth.authenticate(c.req.raw);
+    return c.json({ mode: s.auth.mode, authenticated: Boolean(id), ...(id?.email ? { email: id.email } : {}) });
+  });
+
+  api.post('/auth/login', async (c) => {
+    if (s.auth.mode !== 'token') return c.json({ error: 'No encontrado' }, 404);
+    const parsed = z.object({ token: z.string().min(1).max(1_000) }).safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Falta el token');
+    if (!s.auth.checkLoginToken(parsed.data.token)) {
+      s.logger.warn('Intento de login web fallido');
+      return c.json({ error: 'Token inválido' }, 401);
+    }
+    c.header('Set-Cookie', s.auth.sessionCookie(c.req.raw));
+    return c.json({ ok: true });
+  });
+
+  api.post('/auth/logout', (c) => {
+    c.header('Set-Cookie', s.auth.clearSessionCookie(c.req.raw));
+    return c.json({ ok: true });
+  });
+
+  // ------------------------------------------------------------------ Auth + CSRF para el resto
+  api.use('*', async (c, next) => {
+    const identity = await s.auth.authenticate(c.req.raw);
+    if (!identity) return c.json({ error: 'No autenticado' }, 401);
+    if (!passesCsrfCheck(c.req.method, c.req.path, c.req.raw.headers)) return c.json({ error: 'CSRF check failed' }, 403);
+    c.set('identity', identity);
+    await next();
+  });
+
+  // ------------------------------------------------------------------ Resumen
+  api.get('/overview', async (c) => {
+    const scopeParam = c.req.query('scope');
+    const scope = scopeParam === 'work' || scopeParam === 'personal' ? (scopeParam as Scope) : undefined;
+    const now = s.now();
+    const dayStart = startOfDay(now, tz);
+    const [stats, due, projects, mutedUntil] = await Promise.all([
+      s.store.getStats(dayStart),
+      s.store.listDueItems(endOfDay(now, tz)),
+      s.store.listProjects(true),
+      getMutedUntil(s.store),
+    ]);
+    return c.json({
+      timezone: tz,
+      now: now.toISOString(),
+      dayStart: dayStart.toISOString(),
+      mutedUntil: mutedUntil && mutedUntil > now ? mutedUntil.toISOString() : null,
+      stats,
+      dueItems: scope ? due.filter((i) => i.scope === scope) : due,
+      projects,
+    });
+  });
+
+  // ------------------------------------------------------------------ Ítems
+  api.get('/items', async (c) => {
+    const parsed = listQuerySchema.safeParse(c.req.query());
+    if (!parsed.success) return badRequest(c, 'Parámetros inválidos', z.flattenError(parsed.error).fieldErrors);
+    const q = parsed.data;
+    const base: ItemListFilter = {
+      ...(q.scope ? { scope: q.scope } : {}),
+      ...(q.projectId ? { projectId: q.projectId } : {}),
+    };
+    const limit = q.limit ?? 50;
+    let items: Item[];
+    switch (q.view) {
+      case 'hoy': {
+        const due = await s.store.listDueItems(endOfDay(s.now(), tz));
+        items = due.filter((i) => (!q.scope || i.scope === q.scope) && (!q.kind || i.kind === q.kind)).slice(0, limit);
+        break;
+      }
+      case 'pendientes': {
+        const status = q.status ?? 'open';
+        if (q.kind) {
+          items = await s.store.listItems({ ...base, status, kind: q.kind, limit });
+        } else {
+          const [tasks, reminders] = await Promise.all([
+            s.store.listItems({ ...base, status, kind: 'task', limit }),
+            s.store.listItems({ ...base, status, kind: 'reminder', limit }),
+          ]);
+          items = sortForList([...tasks, ...reminders], status === 'done').slice(0, limit);
+        }
+        break;
+      }
+      case 'revisar':
+        items = await s.store.listItems({ ...base, status: 'needs_review', ...(q.kind ? { kind: q.kind } : {}), limit });
+        break;
+      case 'recientes':
+        items = await s.store.listItems({ ...base, ...(q.status ? { status: q.status } : {}), ...(q.kind ? { kind: q.kind } : {}), sort: 'recent', limit });
+        break;
+      default:
+        items = await s.store.listItems({ ...base, ...(q.status ? { status: q.status } : {}), ...(q.kind ? { kind: q.kind } : {}), limit });
+    }
+    return c.json({ items });
+  });
+
+  api.get('/items/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!isUuid(id)) return badRequest(c, 'ID inválido');
+    const item = await s.store.getItem(id);
+    if (!item) return c.json({ error: 'No encontrado' }, 404);
+    const [attachments, priv] = await Promise.all([s.store.listAttachmentsByItem(id), s.store.privateItemIds([id])]);
+    return c.json({ item, attachments: attachments.map(publicAttachment), isPrivate: priv.has(id), gcalUrl: gcal(item) });
+  });
+
+  api.patch('/items/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!isUuid(id)) return badRequest(c, 'ID inválido');
+    const parsed = patchSchema.safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Cuerpo inválido', z.flattenError(parsed.error).fieldErrors);
+    const body = parsed.data;
+    const item = await s.store.getItem(id);
+    if (!item) return c.json({ error: 'No encontrado' }, 404);
+    const now = s.now();
+
+    const patch: ItemPatch = {};
+    if (body.scope) patch.scope = body.scope;
+    if (body.kind) patch.kind = body.kind;
+    if (body.status) patch.status = body.status;
+    if (body.title !== undefined) patch.title = body.title;
+    if (body.summary !== undefined) patch.summary = body.summary?.trim() || null;
+    if (body.body_md !== undefined) patch.body_md = body.body_md?.trim() ? body.body_md : null;
+    if (body.priority) patch.priority = body.priority;
+    if (body.tags) patch.tags = normalizeList(body.tags, true);
+    if (body.people) patch.people = normalizeList(body.people, false);
+    if (body.project_id !== undefined) {
+      if (body.project_id !== null) {
+        const projects = await s.store.listProjects(false);
+        if (!projects.some((p) => p.id === body.project_id)) return badRequest(c, 'Proyecto inexistente');
+      }
+      patch.project_id = body.project_id;
+    }
+    for (const field of ['due_at', 'remind_at'] as const) {
+      const v = body[field];
+      if (v === undefined) continue;
+      if (v === null || v === '') {
+        patch[field] = null;
+        continue;
+      }
+      const d = parseLocalDateTime(v, tz);
+      if (!d) return badRequest(c, `Fecha inválida en ${field}`);
+      patch[field] = d;
+    }
+    // Si sólo mueven el vencimiento de una tarea/recordatorio, el aviso lo acompaña.
+    const effectiveKind = patch.kind ?? item.kind;
+    if (body.due_at !== undefined && body.remind_at === undefined && (effectiveKind === 'task' || effectiveKind === 'reminder')) {
+      patch.remind_at = patch.due_at ?? null;
+    }
+    if (body.quickDate) {
+      const d = resolveQuickDate(body.quickDate, tz, now, itemDate(item));
+      patch.due_at = d;
+      patch.remind_at = d;
+    }
+    let reminderStatus: 'scheduled' | 'snoozed' = 'scheduled';
+    if (body.snooze) {
+      const d = resolveQuickDate(body.snooze, tz, now, null);
+      patch.remind_at = d;
+      if (item.due_at && d && item.due_at < d) patch.due_at = d;
+      reminderStatus = 'snoozed';
+    }
+    if (body.confirm) {
+      if (!body.status && item.status === 'needs_review') patch.status = 'open';
+      patch.confidence = 1;
+    }
+
+    const result = await applyItemChange(correctionDeps, item, patch, { reminderStatus });
+    if (result.changed.length > 0) {
+      try {
+        await refreshReceipt(correctionDeps, result.item);
+      } catch (err) {
+        s.logger.warn({ err, itemId: id }, 'No se pudo refrescar el recibo desde la web');
+      }
+    }
+    return c.json({ item: result.item, changed: result.changed, gcalUrl: gcal(result.item) });
+  });
+
+  // ------------------------------------------------------------------ Capturas
+  api.post('/captures', async (c) => {
+    const parsed = z.object({ text: z.string().trim().min(1).max(20_000) }).safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Texto vacío o demasiado largo');
+    const sc = parseShortcuts(parsed.data.text);
+    const attachments: NewAttachment[] = extractUrls(sc.text).map((url) => ({ kind: 'link', source_url: url }));
+    if (!sc.text && attachments.length === 0) return badRequest(c, 'Texto vacío');
+    // Sin chat_id: la captura web no genera recibos en Telegram.
+    const capture = await s.store.createCapture(
+      { source: 'web', external_message_ids: [], raw_text: sc.text || null, forwarded_meta: { overrides: sc.overrides } },
+      attachments,
+    );
+    try {
+      await s.enqueueCapture(capture.id);
+    } catch (err) {
+      s.logger.error({ err, captureId: capture.id }, 'No se pudo encolar la captura web');
+      await s.store.setCaptureStatus(capture.id, 'failed', 'No se pudo encolar').catch(() => undefined);
+      return c.json({ error: 'No se pudo encolar la captura (quedó guardada)', captureId: capture.id }, 503);
+    }
+    return c.json({ captureId: capture.id, status: capture.status }, 202);
+  });
+
+  api.get('/captures/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!isUuid(id)) return c.json({ error: 'No encontrado' }, 404);
+    const capture = await s.store.getCapture(id);
+    if (!capture) return c.json({ error: 'No encontrado' }, 404);
+    const items = await s.store.listItemsByCapture(id);
+    const { status, error_message, created_at, processed_at } = capture;
+    return c.json({ capture: { id, status, error_message, created_at, processed_at }, items });
+  });
+
+  // ------------------------------------------------------------------ Búsqueda y preguntas
+  api.get('/search', async (c) => {
+    const q = (c.req.query('q') ?? '').trim().slice(0, 500);
+    const limitRaw = Number(c.req.query('limit') ?? 15);
+    const limit = Number.isFinite(limitRaw) ? Math.min(50, Math.max(1, Math.trunc(limitRaw))) : 15;
+    if (!q) return c.json({ items: [], mode: 'empty' });
+    const res = await hybridSearch({ store: s.store, embedder: s.ai, logger: s.logger }, q, limit);
+    return c.json({ items: res.items, mode: res.mode });
+  });
+
+  api.post('/ask', async (c) => {
+    const parsed = z.object({ question: z.string().trim().min(1).max(1_000) }).safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Pregunta vacía o demasiado larga');
+    const question = parsed.data.question;
+    const res = await hybridSearch({ store: s.store, embedder: s.ai, logger: s.logger }, question, 8);
+    let items = res.items;
+    if (!s.ai.isLocal) {
+      const privateIds = await s.store.privateItemIds(items.map((i) => i.id));
+      items = items.filter((i) => !privateIds.has(i.id));
+    }
+    const contexts = items.slice(0, 6).map((item, idx) => ({ n: idx + 1, item }));
+    if (!contexts.length) return c.json({ answer: 'No encontré notas relacionadas.', sources: [] });
+    const { system, user } = buildAnswerPrompt(question, contexts, s.now(), tz);
+    let answer: string;
+    try {
+      answer = await s.ai.answer({ system, user });
+    } catch (err) {
+      s.logger.error({ err }, 'Falló /api/ask');
+      return c.json({ error: 'La IA no respondió. Probá la búsqueda.' }, 502);
+    }
+    const sources = contexts.map(({ n, item }) => ({
+      n,
+      id: item.id,
+      title: item.title,
+      kind: item.kind,
+      scope: item.scope,
+      status: item.status,
+      due_at: item.due_at,
+    }));
+    return c.json({ answer, sources });
+  });
+
+  // ------------------------------------------------------------------ Proyectos
+  api.get('/projects', async (c) => c.json({ projects: await s.store.listProjects(true) }));
+
+  api.post('/projects', async (c) => {
+    const parsed = z
+      .object({
+        scope: z.enum(SCOPES),
+        name: z.string().trim().min(1).max(100),
+        aliases: z.array(z.string().max(60)).max(20).default([]),
+        description: z.string().max(1_000).nullable().optional(),
+      })
+      .safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Datos inválidos', z.flattenError(parsed.error).fieldErrors);
+    const { scope, name, aliases, description } = parsed.data;
+    const slug = slugify(name);
+    if (!slug) return badRequest(c, 'El nombre no genera un slug válido');
+    const project = await s.store.createProject({
+      scope,
+      name,
+      slug,
+      aliases: [...new Set(aliases.map((a) => a.trim().toLowerCase()).filter(Boolean))],
+      description: description?.trim() || null,
+    });
+    return c.json({ project }, 201);
+  });
+
+  // ------------------------------------------------------------------ Silencio
+  api.post('/silence', async (c) => {
+    const parsed = z.object({ hours: z.number().min(0).max(24 * 14) }).safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Horas inválidas (0..336)');
+    if (parsed.data.hours === 0) {
+      await s.store.setSetting(MUTED_UNTIL_KEY, null);
+      return c.json({ mutedUntil: null });
+    }
+    const until = new Date(s.now().getTime() + parsed.data.hours * 3_600_000);
+    await s.store.setSetting(MUTED_UNTIL_KEY, until.toISOString());
+    return c.json({ mutedUntil: until.toISOString() });
+  });
+
+  // ------------------------------------------------------------------ Archivos adjuntos
+  api.get('/attachments/:id/file', async (c) => {
+    const id = c.req.param('id');
+    if (!isUuid(id)) return badRequest(c, 'ID inválido');
+    const att = await s.store.getAttachment(id);
+    if (!att?.storage_path) return c.json({ error: 'No encontrado' }, 404);
+    const root = resolve(s.config.dataDir);
+    const full = resolve(root, att.storage_path);
+    if (!full.startsWith(root + sep)) {
+      s.logger.warn({ attachmentId: id }, 'Ruta de adjunto fuera de DATA_DIR rechazada');
+      return c.json({ error: 'Ruta inválida' }, 400);
+    }
+    let data: Buffer;
+    try {
+      data = await readFile(full);
+    } catch {
+      return c.json({ error: 'Archivo no disponible' }, 404);
+    }
+    const rawMime = (att.mime_type ?? '').toLowerCase();
+    const safeMime = !rawMime || DANGEROUS_MIME_RE.test(rawMime) || !/^[\w.+-]+\/[\w.+-]+$/.test(rawMime) ? 'application/octet-stream' : rawMime;
+    const inline = /^(image\/(png|jpe?g|gif|webp)|application\/pdf|audio\/[\w.+-]+)$/.test(safeMime);
+    const filename = (att.original_filename || basename(att.storage_path)).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'archivo';
+    return new Response(new Uint8Array(data), {
+      status: 200,
+      headers: {
+        'Content-Type': safeMime,
+        'Content-Length': String(data.byteLength),
+        'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${filename}"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store',
+        'Content-Security-Policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+      },
+    });
+  });
+
+  return api;
+}
+
+/** Orden de listados igual al SQL: fecha asc (nulls last), prioridad alta primero, más reciente. */
+function sortForList(items: Item[], doneOrder: boolean): Item[] {
+  const at = (i: Item) => itemDate(i)?.getTime() ?? Number.POSITIVE_INFINITY;
+  const ts = (d: Date | string) => new Date(d).getTime();
+  return items.sort((a, b) => {
+    if (doneOrder) return ts(b.updated_at) - ts(a.updated_at);
+    const da = at(a);
+    const db = at(b);
+    if (da !== db) return da < db ? -1 : 1;
+    const pa = Number(a.priority === 'high');
+    const pb = Number(b.priority === 'high');
+    if (pa !== pb) return pb - pa;
+    return ts(b.updated_at) - ts(a.updated_at);
+  });
+}
+
+/** Adjunto sin rutas internas del servidor. */
+function publicAttachment(a: Awaited<ReturnType<Store['listAttachmentsByItem']>>[number]) {
+  return {
+    id: a.id,
+    kind: a.kind,
+    source_url: a.source_url,
+    mime_type: a.mime_type,
+    original_filename: a.original_filename,
+    has_file: Boolean(a.storage_path),
+    title: typeof a.metadata?.title === 'string' ? a.metadata.title : null,
+    created_at: a.created_at,
+  };
+}

@@ -1,0 +1,420 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { WebServices } from '../src/http/api.js';
+import { createWebAuthenticator, deriveSessionToken, type WebAuthConfig } from '../src/http/auth.js';
+import { buildApp } from '../src/http/server.js';
+import { silentLogger } from '../src/logger.js';
+import { MUTED_UNTIL_KEY } from '../src/reminders/dispatcher.js';
+import { FakeAi, FakeMessenger, FakeStore } from './helpers/fakes.js';
+import { makeKeyPair, signJwt } from './helpers/jwt.js';
+
+const TZ = 'America/Argentina/Buenos_Aires';
+const NOW = new Date('2026-12-15T13:00:00Z'); // martes 10:00 local
+const TOKEN = 'token-de-prueba-super-largo-123';
+const COOKIE = `silo_session=${deriveSessionToken(TOKEN)}`;
+const TEAM = 'silo-team.cloudflareaccess.com';
+const AUD = 'aud-0123456789abcdef';
+
+let dataDir: string;
+
+beforeAll(async () => {
+  dataDir = await mkdtemp(join(tmpdir(), 'silo-web-'));
+  await mkdir(join(dataDir, 'uploads', '2026', '12'), { recursive: true });
+  await writeFile(join(dataDir, 'uploads', '2026', '12', 'factura.pdf'), '%PDF-1.4 prueba');
+  await writeFile(join(dataDir, 'uploads', '2026', '12', 'pagina.html'), '<script>alert(1)</script>');
+});
+
+afterAll(async () => {
+  await rm(dataDir, { recursive: true, force: true });
+});
+
+function setup(auth: WebAuthConfig) {
+  const store = new FakeStore();
+  const ai = new FakeAi();
+  const messenger = new FakeMessenger();
+  const enqueueCapture = vi.fn(async (_id: string) => 'job-1');
+  const web: WebServices = {
+    auth: createWebAuthenticator(auth),
+    store,
+    ai,
+    messenger,
+    logger: silentLogger,
+    config: { timezone: TZ, confidenceThreshold: 0.75, dataDir },
+    enqueueCapture,
+    now: () => NOW,
+  };
+  const app = buildApp({ db: async () => true, queue: async () => true }, { startedAt: NOW, version: 'test', web });
+  return { app, store, ai, messenger, enqueueCapture };
+}
+
+const authed = (init: RequestInit = {}, extra: Record<string, string> = {}): RequestInit => ({
+  ...init,
+  headers: { cookie: COOKIE, 'X-Requested-With': 'fetch', ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...extra },
+});
+const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
+
+describe('Web App · modo off (default)', () => {
+  it('no monta nada: / responde texto plano y /api 404', async () => {
+    const { app } = setup({ mode: 'off' });
+    const root = await app.request('/');
+    expect(root.status).toBe(200);
+    expect(await root.text()).toContain('Silo está vivo');
+    expect((await app.request('/api/overview', authed())).status).toBe(404);
+    expect((await app.request('/api/auth/status')).status).toBe(404);
+    expect((await app.request('/app.js')).status).toBe(404);
+    const health = await app.request('/health');
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({ status: 'ok', db: true, queue: true });
+  });
+});
+
+describe('Web App · modo token', () => {
+  it('sin auth: 401 en la API, el shell carga para mostrar el login', async () => {
+    const { app } = setup({ mode: 'token', token: TOKEN });
+    expect((await app.request('/api/overview')).status).toBe(401);
+    expect((await app.request('/api/items')).status).toBe(401);
+    expect(await (await app.request('/api/auth/status')).json()).toEqual({ mode: 'token', authenticated: false });
+    const shell = await app.request('/');
+    expect(shell.status).toBe(200);
+    expect(shell.headers.get('content-type')).toContain('text/html');
+    expect(shell.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect(shell.headers.get('x-frame-options')).toBe('DENY');
+    expect(await shell.text()).toContain('<script type="module" src="/app.js"></script>');
+    for (const asset of ['/app.js', '/styles.css', '/manifest.webmanifest', '/icon.svg', '/sw.js']) {
+      expect((await app.request(asset)).status, asset).toBe(200);
+    }
+    expect((await app.request('/health')).status).toBe(200);
+  });
+
+  it('login: token incorrecto 401, correcto setea cookie HttpOnly que autentica', async () => {
+    const { app } = setup({ mode: 'token', token: TOKEN });
+    const bad = await app.request('/api/auth/login', json('POST', { token: 'nope' }));
+    expect(bad.status).toBe(401);
+    const ok = await app.request('/api/auth/login', { ...json('POST', { token: TOKEN }), headers: { 'X-Forwarded-Proto': 'https' } });
+    expect(ok.status).toBe(200);
+    const cookie = ok.headers.get('set-cookie') ?? '';
+    expect(cookie).toContain(`silo_session=${deriveSessionToken(TOKEN)}`);
+    expect(cookie).toContain('HttpOnly');
+    expect(cookie).toContain('SameSite=Lax');
+    expect(cookie).toContain('Secure');
+    expect(cookie).not.toContain(TOKEN);
+    const status = await app.request('/api/auth/status', { headers: { cookie: cookie.split(';')[0]! } });
+    expect(await status.json()).toEqual({ mode: 'token', authenticated: true });
+    const out = await app.request('/api/auth/logout', { method: 'POST' });
+    expect(out.headers.get('set-cookie')).toContain('Max-Age=0');
+  });
+
+  it('Bearer token también autentica y respuestas /api llevan no-store', async () => {
+    const { app } = setup({ mode: 'token', token: TOKEN });
+    const res = await app.request('/api/projects', { headers: { Authorization: `Bearer ${TOKEN}` } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('overview: stats, ítems del día filtrados por ámbito, proyectos y silencio', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'Vencida', due_at: new Date('2026-12-14T12:00:00Z') });
+    await store.insertItem({ scope: 'personal', kind: 'reminder', status: 'open', title: 'Hoy', remind_at: new Date('2026-12-15T20:00:00Z') });
+    await store.insertItem({ scope: 'personal', kind: 'task', status: 'open', title: 'Mañana', due_at: new Date('2026-12-16T15:00:00Z') });
+    await store.insertItem({ scope: 'work', kind: 'note', status: 'needs_review', title: 'Revisar' });
+    await store.setSetting(MUTED_UNTIL_KEY, '2026-12-15T18:00:00.000Z');
+    const res = await app.request('/api/overview', authed());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown> & { dueItems: Array<{ title: string }>; stats: Record<string, number> };
+    expect(body.timezone).toBe(TZ);
+    expect(body.mutedUntil).toBe('2026-12-15T18:00:00.000Z');
+    expect(body.stats).toEqual({ openTasks: 3, needsReview: 1, doneToday: 0, totalActive: 4 });
+    expect(body.dueItems.map((i) => i.title).sort()).toEqual(['Hoy', 'Vencida']);
+    const work = (await (await app.request('/api/overview?scope=work', authed())).json()) as { dueItems: Array<{ title: string }> };
+    expect(work.dueItems.map((i) => i.title)).toEqual(['Vencida']);
+  });
+
+  it('items: vistas pendientes / revisar / recientes y validación de filtros', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const project = await store.createProject({ scope: 'work', name: 'ACME', slug: 'acme', aliases: [] });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'T1', project_id: project.id, due_at: new Date('2026-12-20T12:00:00Z') });
+    await store.insertItem({ scope: 'work', kind: 'reminder', status: 'open', title: 'R1', remind_at: new Date('2026-12-18T12:00:00Z') });
+    await store.insertItem({ scope: 'personal', kind: 'idea', status: 'open', title: 'Idea' });
+    await store.insertItem({ scope: 'personal', kind: 'task', status: 'needs_review', title: 'Rev' });
+    await store.insertItem({ scope: 'personal', kind: 'task', status: 'done', title: 'Hecha' });
+    await store.insertItem({ scope: 'personal', kind: 'note', status: 'archived', title: 'Borrada' });
+    const titles = async (q: string) => ((await (await app.request(`/api/items${q}`, authed())).json()) as { items: Array<{ title: string }> }).items.map((i) => i.title);
+
+    expect(await titles('?view=pendientes')).toEqual(['R1', 'T1']);
+    expect(await titles(`?view=pendientes&projectId=${project.id}`)).toEqual(['T1']);
+    expect(await titles('?view=pendientes&projectId=none')).toEqual(['R1']);
+    expect(await titles('?view=pendientes&status=done')).toEqual(['Hecha']);
+    expect(await titles('?view=revisar')).toEqual(['Rev']);
+    expect(await titles('?view=recientes&kind=idea')).toEqual(['Idea']);
+    expect(await titles('?view=recientes')).not.toContain('Borrada');
+    expect((await app.request('/api/items?status=bogus', authed())).status).toBe(400);
+    expect((await app.request('/api/items?projectId=not-a-uuid', authed())).status).toBe(400);
+  });
+
+  it('detalle de ítem: 400 con id inválido, 404 inexistente, adjuntos sin rutas internas', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const cap = await store.createCapture({ source: 'telegram', external_message_ids: [], raw_text: 'x', forwarded_meta: { overrides: { isPrivate: true } } }, [
+      { kind: 'pdf', storage_path: 'uploads/2026/12/factura.pdf', mime_type: 'application/pdf', original_filename: 'factura.pdf' },
+      { kind: 'link', source_url: 'https://example.com/a' },
+    ]);
+    const item = await store.insertItem({ scope: 'work', kind: 'doc', status: 'open', title: 'Factura', capture_id: cap.id, due_at: new Date('2026-12-16T12:00:00Z') });
+    await store.linkAttachmentsToItem(cap.id, item.id);
+    expect((await app.request('/api/items/nope', authed())).status).toBe(400);
+    expect((await app.request('/api/items/00000000-0000-4000-8000-000000000000', authed())).status).toBe(404);
+    const res = await app.request(`/api/items/${item.id}`, authed());
+    const body = (await res.json()) as { item: { title: string }; attachments: Array<Record<string, unknown>>; isPrivate: boolean; gcalUrl: string | null };
+    expect(body.item.title).toBe('Factura');
+    expect(body.isPrivate).toBe(true);
+    expect(body.gcalUrl).toContain('calendar.google.com');
+    expect(body.attachments).toHaveLength(2);
+    expect(body.attachments[0]).toMatchObject({ kind: 'pdf', has_file: true });
+    expect(JSON.stringify(body.attachments)).not.toContain('uploads/');
+  });
+
+  it('PATCH: done, snooze, quickDate, confirm, edición con corrección y refresco del recibo', async () => {
+    const { app, store, messenger } = setup({ mode: 'token', token: TOKEN });
+    const item = await store.insertItem({
+      scope: 'personal',
+      kind: 'task',
+      status: 'needs_review',
+      title: 'Llamar a Juan',
+      telegram_chat_id: 42,
+      due_at: new Date('2026-12-15T14:00:00Z'),
+      remind_at: new Date('2026-12-15T14:00:00Z'),
+    });
+    await store.setItemReceipt(item.id, 42, 500);
+    const patch = (body: unknown) => app.request(`/api/items/${item.id}`, authed(json('PATCH', body)));
+
+    // confirm
+    let res = await patch({ confirm: true });
+    expect(res.status).toBe(200);
+    let body = (await res.json()) as { item: Record<string, unknown>; changed: string[] };
+    expect(body.item.status).toBe('open');
+    expect(body.changed).toEqual(expect.arrayContaining(['status', 'confidence']));
+
+    // scope → registra corrección y edita el recibo en Telegram
+    res = await patch({ scope: 'work' });
+    body = (await res.json()) as typeof body;
+    expect(body.item.scope).toBe('work');
+    expect(store.corrections.some((c) => c.field === 'scope' && c.old_value === 'personal' && c.new_value === 'work')).toBe(true);
+    expect(messenger.messages.some((m) => m.edited && m.chatId === 42 && m.messageId === 500)).toBe(true);
+
+    // quickDate tom9 → mañana 09:00 local (12:00Z) en due y remind, con recordatorio programado
+    res = await patch({ quickDate: 'tom9' });
+    body = (await res.json()) as typeof body;
+    expect(body.item.due_at).toBe('2026-12-16T12:00:00.000Z');
+    expect(body.item.remind_at).toBe('2026-12-16T12:00:00.000Z');
+    expect(store.activeReminders(item.id)[0]?.trigger_at.toISOString()).toBe('2026-12-16T12:00:00.000Z');
+
+    // snooze p2h → remind 15:00Z, due se mantiene (es posterior)
+    res = await patch({ snooze: 'p2h' });
+    body = (await res.json()) as typeof body;
+    expect(body.item.remind_at).toBe('2026-12-15T15:00:00.000Z');
+    expect(body.item.due_at).toBe('2026-12-16T12:00:00.000Z');
+    expect(store.activeReminders(item.id)[0]?.status).toBe('snoozed');
+
+    // due_at local → arrastra remind_at
+    res = await patch({ due_at: '2026-12-19T10:30', tags: ['#Ventas', 'ventas', ' cliente '] });
+    body = (await res.json()) as typeof body;
+    expect(body.item.due_at).toBe('2026-12-19T13:30:00.000Z');
+    expect(body.item.remind_at).toBe('2026-12-19T13:30:00.000Z');
+    expect(body.item.tags).toEqual(['ventas', 'cliente']);
+
+    // done → completa recordatorios
+    res = await patch({ status: 'done' });
+    body = (await res.json()) as typeof body;
+    expect(body.item.status).toBe('done');
+    expect(store.activeReminders(item.id)).toHaveLength(0);
+
+    // sin cambios → changed vacío
+    body = (await (await patch({ status: 'done' })).json()) as typeof body;
+    expect(body.changed).toEqual([]);
+  });
+
+  it('PATCH: validaciones (fecha inválida, proyecto inexistente, campos desconocidos)', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const item = await store.insertItem({ scope: 'personal', kind: 'task', status: 'open', title: 'X' });
+    const patch = (body: unknown) => app.request(`/api/items/${item.id}`, authed(json('PATCH', body)));
+    expect((await patch({ due_at: 'mañana' })).status).toBe(400);
+    expect((await patch({ project_id: '00000000-0000-4000-8000-000000000000' })).status).toBe(400);
+    expect((await patch({ telegram_chat_id: 1 })).status).toBe(400);
+    expect((await patch({ title: '' })).status).toBe(400);
+    expect((await app.request('/api/items/zzz', authed(json('PATCH', { status: 'done' })))).status).toBe(400);
+  });
+
+  it('CSRF: mutación sin X-Requested-With → 403', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const item = await store.insertItem({ scope: 'personal', kind: 'task', status: 'open', title: 'X' });
+    const res = await app.request(`/api/items/${item.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'done' }),
+      headers: { cookie: COOKIE, 'Content-Type': 'application/json' },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'CSRF check failed' });
+    expect((await store.getItem(item.id))?.status).toBe('open');
+  });
+
+  it('captura web: crea raw_capture sin chat_id, encola y permite polling', async () => {
+    const { app, store, enqueueCapture } = setup({ mode: 'token', token: TOKEN });
+    const res = await app.request('/api/captures', authed(json('POST', { text: 'w: t: revisar https://example.com/doc. #privado' })));
+    expect(res.status).toBe(202);
+    const { captureId, status } = (await res.json()) as { captureId: string; status: string };
+    expect(status).toBe('pending');
+    expect(enqueueCapture).toHaveBeenCalledWith(captureId);
+    const cap = await store.getCapture(captureId);
+    expect(cap?.source).toBe('web');
+    expect(cap?.forwarded_meta).toEqual({ overrides: { scope: 'work', kind: 'task', isPrivate: true } });
+    expect(cap?.forwarded_meta.chat_id).toBeUndefined();
+    expect(cap?.raw_text).toBe('revisar https://example.com/doc.');
+    expect((await store.listAttachments(captureId)).map((a) => a.source_url)).toEqual(['https://example.com/doc']);
+
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'Revisar doc', capture_id: captureId });
+    await store.setCaptureStatus(captureId, 'processed');
+    const poll = (await (await app.request(`/api/captures/${captureId}`, authed())).json()) as { capture: { status: string }; items: Array<{ title: string }> };
+    expect(poll.capture.status).toBe('processed');
+    expect(poll.items.map((i) => i.title)).toEqual(['Revisar doc']);
+
+    expect((await app.request('/api/captures', authed(json('POST', { text: '   ' })))).status).toBe(400);
+    expect((await app.request('/api/captures/00000000-0000-4000-8000-000000000000', authed())).status).toBe(404);
+  });
+
+  it('búsqueda híbrida y modo', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const a = await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'Presupuesto ACME' });
+    store.ftsResults = [{ id: a.id, score: 1 }];
+    store.vecResults = [{ id: a.id, score: 0.9 }];
+    const body = (await (await app.request('/api/search?q=acme', authed())).json()) as { items: Array<{ title: string }>; mode: string };
+    expect(body.mode).toBe('hybrid');
+    expect(body.items.map((i) => i.title)).toEqual(['Presupuesto ACME']);
+    expect(await (await app.request('/api/search?q=', authed())).json()).toEqual({ items: [], mode: 'empty' });
+  });
+
+  it('preguntar (RAG) excluye ítems #privado con IA externa', async () => {
+    const { app, store, ai } = setup({ mode: 'token', token: TOKEN });
+    const cap = await store.createCapture({ source: 'web', external_message_ids: [], raw_text: 'clave', forwarded_meta: { overrides: { isPrivate: true } } }, []);
+    const priv = await store.insertItem({ scope: 'personal', kind: 'note', status: 'open', title: 'Secreto', capture_id: cap.id });
+    const pub = await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'Público' });
+    store.ftsResults = [
+      { id: priv.id, score: 1 },
+      { id: pub.id, score: 0.5 },
+    ];
+    const res = await app.request('/api/ask', authed(json('POST', { question: '¿qué tengo?' })));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { answer: string; sources: Array<{ n: number; id: string; title: string }> };
+    expect(body.answer).toBe('respuesta [1]');
+    expect(body.sources).toEqual([expect.objectContaining({ n: 1, id: pub.id, title: 'Público' })]);
+    const prompt = ai.answerCalls[0];
+    expect(prompt?.user).toContain('Público');
+    expect(prompt?.user).not.toContain('Secreto');
+
+    // Con IA local, los privados sí participan
+    ai.isLocal = true;
+    const local = (await (await app.request('/api/ask', authed(json('POST', { question: '¿qué tengo?' })))).json()) as { sources: unknown[] };
+    expect(local.sources).toHaveLength(2);
+    expect((await app.request('/api/ask', authed(json('POST', { question: '' })))).status).toBe(400);
+  });
+
+  it('proyectos: listar y crear con slug', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const res = await app.request('/api/projects', authed(json('POST', { scope: 'work', name: 'Cliente Ñandú', aliases: ['ÑAN', ' nan '] })));
+    expect(res.status).toBe(201);
+    const { project } = (await res.json()) as { project: { slug: string; aliases: string[] } };
+    expect(project.slug).toBe('cliente-nandu');
+    expect(project.aliases).toEqual(['ñan', 'nan']);
+    expect(store.projects).toHaveLength(1);
+    expect(((await (await app.request('/api/projects', authed())).json()) as { projects: unknown[] }).projects).toHaveLength(1);
+    expect((await app.request('/api/projects', authed(json('POST', { scope: 'work', name: '!!!' })))).status).toBe(400);
+    expect((await app.request('/api/projects', authed(json('POST', { scope: 'otro', name: 'X' })))).status).toBe(400);
+  });
+
+  it('silencio: setea y limpia muted_until', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const on = (await (await app.request('/api/silence', authed(json('POST', { hours: 2 })))).json()) as { mutedUntil: string };
+    expect(on.mutedUntil).toBe('2026-12-15T15:00:00.000Z');
+    expect(await store.getSetting(MUTED_UNTIL_KEY)).toBe('2026-12-15T15:00:00.000Z');
+    const off = (await (await app.request('/api/silence', authed(json('POST', { hours: 0 })))).json()) as { mutedUntil: null };
+    expect(off.mutedUntil).toBeNull();
+    expect(await store.getSetting(MUTED_UNTIL_KEY)).toBeNull();
+    expect((await app.request('/api/silence', authed(json('POST', { hours: 999 })))).status).toBe(400);
+  });
+
+  it('archivos adjuntos: sirve dentro de DATA_DIR, neutraliza HTML y bloquea path traversal', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const cap = await store.createCapture({ source: 'telegram', external_message_ids: [], raw_text: null, forwarded_meta: {} }, [
+      { kind: 'pdf', storage_path: 'uploads/2026/12/factura.pdf', mime_type: 'application/pdf', original_filename: 'factura "final".pdf' },
+      { kind: 'file', storage_path: 'uploads/2026/12/pagina.html', mime_type: 'text/html', original_filename: 'pagina.html' },
+      { kind: 'file', storage_path: '../../../../etc/passwd', mime_type: 'text/plain' },
+      { kind: 'file', storage_path: 'uploads/no-existe.bin' },
+    ]);
+    const [pdf, html, evil, missing] = await store.listAttachments(cap.id);
+
+    const ok = await app.request(`/api/attachments/${pdf!.id}/file`, authed());
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('content-type')).toBe('application/pdf');
+    expect(ok.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(ok.headers.get('content-disposition')).toBe('inline; filename="factura _final_.pdf"');
+    expect(await ok.text()).toBe('%PDF-1.4 prueba');
+
+    const neutral = await app.request(`/api/attachments/${html!.id}/file`, authed());
+    expect(neutral.status).toBe(200);
+    expect(neutral.headers.get('content-type')).toBe('application/octet-stream');
+    expect(neutral.headers.get('content-disposition')).toMatch(/^attachment;/);
+
+    expect((await app.request(`/api/attachments/${evil!.id}/file`, authed())).status).toBe(400);
+    expect((await app.request(`/api/attachments/${missing!.id}/file`, authed())).status).toBe(404);
+    expect((await app.request('/api/attachments/..%2F..%2Fetc/file', authed())).status).toBe(400);
+    expect((await app.request(`/api/attachments/${pdf!.id}/file`)).status).toBe(401);
+  });
+
+  it('el webhook de Telegram no queda detrás de la auth web', async () => {
+    const store = new FakeStore();
+    const web: WebServices = {
+      auth: createWebAuthenticator({ mode: 'token', token: TOKEN }),
+      store,
+      ai: new FakeAi(),
+      messenger: new FakeMessenger(),
+      logger: silentLogger,
+      config: { timezone: TZ, confidenceThreshold: 0.75, dataDir },
+      enqueueCapture: async () => null,
+      now: () => NOW,
+    };
+    const { Bot } = await import('grammy');
+    const bot = new Bot('123456:TEST-token-for-unit-tests', { botInfo: { id: 1, is_bot: true, first_name: 'Silo', username: 'silo_bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false, can_connect_to_business: false, has_main_web_app: false } as never });
+    const app = buildApp({ db: async () => true, queue: async () => true }, { startedAt: NOW, version: 't', web, webhook: { bot, path: '/telegram/webhook', secret: 'secreto-webhook' } });
+    const res = await app.request('/telegram/webhook', { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json' } });
+    expect(res.status).toBe(401); // lo rechaza grammy por secretToken, no la auth web
+  });
+});
+
+describe('Web App · modo cloudflare', () => {
+  const key = makeKeyPair('cf-1');
+  const jwt = () =>
+    signJwt(key.privateKey, 'cf-1', {
+      iss: `https://${TEAM}`,
+      aud: [AUD],
+      exp: Math.floor(Date.now() / 1000) + 600,
+      email: 'yo@example.com',
+    });
+  const cfAuth: WebAuthConfig = { mode: 'cloudflare', cloudflare: { teamDomain: TEAM, aud: AUD, allowedEmails: ['yo@example.com'], getKeys: async () => [key.jwk] } };
+
+  it('sin JWT: shell y API 401, /health 200', async () => {
+    const { app } = setup(cfAuth);
+    expect((await app.request('/')).status).toBe(401);
+    expect((await app.request('/app.js')).status).toBe(401);
+    expect((await app.request('/api/overview')).status).toBe(401);
+    expect((await app.request('/api/overview', { headers: { 'Cf-Access-Jwt-Assertion': 'basura.basura.basura' } })).status).toBe(401);
+    expect((await app.request('/health')).status).toBe(200);
+  });
+
+  it('con Cf-Access-Jwt-Assertion válido: 200 en shell y API, email en status', async () => {
+    const { app } = setup(cfAuth);
+    const headers = { 'Cf-Access-Jwt-Assertion': jwt() };
+    expect((await app.request('/', { headers })).status).toBe(200);
+    expect((await app.request('/api/overview', { headers })).status).toBe(200);
+    expect(await (await app.request('/api/auth/status', { headers })).json()).toEqual({ mode: 'cloudflare', authenticated: true, email: 'yo@example.com' });
+    expect((await app.request('/api/auth/login', json('POST', { token: 'x' }))).status).toBe(404);
+  });
+});

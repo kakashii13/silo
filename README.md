@@ -56,7 +56,7 @@ Le mandás a tu bot lo que sea —texto, nota de voz, foto, captura, PDF, link o
 |---|---|
 | Runtime | Node 22 + TypeScript estricto, ESM |
 | Telegram | `grammy` (long polling por defecto, webhook opcional) |
-| HTTP | `hono` + `@hono/node-server` (`/health`, webhook) |
+| HTTP | `hono` + `@hono/node-server` (`/health`, webhook, Web App PWA + API `/api/*`) |
 | DB | PostgreSQL 16 + `pgvector` (`vector(768)`), `pg` |
 | Cola / cron | `pg-boss` sobre el mismo Postgres (sin Redis) |
 | IA | Vercel AI SDK (`ai`) + `@ai-sdk/google` / `@ai-sdk/openai-compatible` + `zod` |
@@ -305,6 +305,23 @@ Todas las variables están documentadas en [`.env.example`](.env.example). Las m
 | `PORT` | `3100` | HTTP (`/health`) |
 | `SILO_PORT` | `3100` | puerto publicado en el host |
 | `SILO_BIND_HOST` | `127.0.0.1` | interfaz del host donde se publica `SILO_PORT` (`0.0.0.0` = toda la red) |
+| `WEB_AUTH_MODE` | `off` | Web App (PWA): `off` \| `token` \| `cloudflare` \| `none` (ver abajo) |
+| `WEB_TOKEN` | — | obligatorio con `token` (mín. 16 caracteres) |
+| `CF_ACCESS_TEAM_DOMAIN` | — | obligatorio con `cloudflare` (ej. `miequipo.cloudflareaccess.com`) |
+| `CF_ACCESS_AUD` | — | obligatorio con `cloudflare`: *Application Audience (AUD) Tag* |
+| `CF_ACCESS_ALLOWED_EMAILS` | vacío | emails permitidos (coma); vacío = cualquiera que Access autorice |
+
+### Web App (PWA)
+
+Silo sirve una Web App instalable de 4 vistas — **☀️ Hoy**, **📋 Pendientes**, **🔎 Buscar** (búsqueda híbrida + 💬 preguntar con RAG) y **🟡 Revisar** — más captura rápida (`N`), drawer de edición y atajos `1`–`4`, `/`, `Esc`. Usa el mismo servidor HTTP (sin dependencias nuevas) y una API REST en `/api/*`.
+
+Es **fail-closed**: con `WEB_AUTH_MODE=off` (default) no se monta nada y `/api/*` devuelve 404. Para activarla:
+
+- **`cloudflare`** (recomendado si ya publicás Silo por un Cloudflare Tunnel): creá una aplicación *Self-hosted* en Cloudflare Zero Trust → Access para el hostname de Silo, con una política que sólo te incluya a vos. Copiá el *AUD tag* a `CF_ACCESS_AUD` y el dominio del team a `CF_ACCESS_TEAM_DOMAIN`. Silo verifica la firma RS256 del JWT `Cf-Access-Jwt-Assertion` contra `https://<team>/cdn-cgi/access/certs` (cache 10 min), además de `iss`, `aud`, `exp` y la lista opcional de emails; sin JWT válido, hasta el HTML responde 401. **Excluí `/telegram/webhook` y `/health` de la aplicación de Access** (con una app *Bypass* para esas rutas) para que Telegram y Uptime Kuma sigan llegando.
+- **`token`**: definí `WEB_TOKEN` (ej. `openssl rand -hex 32`). El shell carga y pide el token; la sesión es una cookie `HttpOnly; SameSite=Lax` (`Secure` detrás de HTTPS) derivada por HMAC, nunca el token en sí. También acepta `Authorization: Bearer <token>`.
+- **`none`**: sin autenticación; sólo para puertos ligados a `127.0.0.1` o a Tailscale.
+
+Las mutaciones exigen el header `X-Requested-With: fetch` (o Bearer) como defensa CSRF; todas las respuestas llevan CSP estricta (`script-src 'self'`), `X-Frame-Options: DENY`, `nosniff` y `Referrer-Policy: no-referrer`, y `/api/*` va con `Cache-Control: no-store`. Las capturas hechas desde la web se procesan igual que las de Telegram pero no generan recibo en el chat.
 
 > ⚠️ No uses el carácter `$` en ningún valor del `.env` (sobre todo `POSTGRES_PASSWORD`): Docker Compose lo interpreta como expansión de variable y rompe la autenticación con Postgres.
 

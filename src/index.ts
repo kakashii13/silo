@@ -9,6 +9,7 @@ import { createPool } from './db/pool.js';
 import { PgStore } from './db/store.js';
 import { fetchLinkSnapshot } from './extract/links.js';
 import { extractPdfText } from './extract/pdf.js';
+import { createWebAuthenticator } from './http/auth.js';
 import { buildApp, startHttpServer } from './http/server.js';
 import { createLogger } from './logger.js';
 import { createFallbackItem, notifyCaptureRetry, processCapture, type PipelineDeps } from './pipeline/process-capture.js';
@@ -21,7 +22,17 @@ const VERSION = '0.1.0';
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = createLogger(config.LOG_LEVEL, config.NODE_ENV === 'development');
-  logger.info({ provider: config.LLM_PROVIDER, mode: config.TELEGRAM_MODE, tz: config.TIMEZONE }, 'Iniciando Silo');
+  logger.info(
+    { provider: config.LLM_PROVIDER, mode: config.TELEGRAM_MODE, tz: config.TIMEZONE, webAuth: config.WEB_AUTH_MODE },
+    'Iniciando Silo',
+  );
+  const webAuth = createWebAuthenticator({
+    mode: config.WEB_AUTH_MODE,
+    ...(config.WEB_TOKEN ? { token: config.WEB_TOKEN } : {}),
+    ...(config.CF_ACCESS_TEAM_DOMAIN && config.CF_ACCESS_AUD
+      ? { cloudflare: { teamDomain: config.CF_ACCESS_TEAM_DOMAIN, aud: config.CF_ACCESS_AUD, allowedEmails: config.CF_ACCESS_ALLOWED_EMAILS } }
+      : {}),
+  });
 
   const pool = createPool(config.DATABASE_URL, config.DATABASE_POOL_MAX);
   pool.on('error', (err) => logger.error({ err }, 'Error en el pool de Postgres'));
@@ -118,6 +129,16 @@ async function main(): Promise<void> {
     {
       startedAt: new Date(),
       version: VERSION,
+      web: {
+        auth: webAuth,
+        store,
+        ai,
+        messenger,
+        logger,
+        config: { timezone: config.TIMEZONE, confidenceThreshold: config.CONFIDENCE_THRESHOLD, dataDir: config.DATA_DIR },
+        enqueueCapture: (id) => queue.enqueueCapture(id),
+        now,
+      },
       ...(config.TELEGRAM_MODE === 'webhook'
         ? { webhook: { bot, path: webhookPath, ...(config.TELEGRAM_WEBHOOK_SECRET ? { secret: config.TELEGRAM_WEBHOOK_SECRET } : {}) } }
         : {}),

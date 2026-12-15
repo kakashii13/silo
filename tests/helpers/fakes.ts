@@ -6,8 +6,10 @@ import type {
   Attachment,
   CaptureStatus,
   Correction,
+  DashboardStats,
   DueReminder,
   Item,
+  ItemListFilter,
   ItemPatch,
   NewAttachment,
   NewCapture,
@@ -92,6 +94,13 @@ export class FakeStore implements Store {
   }
   async linkAttachmentsToItem(captureId: string, itemId: string) {
     for (const a of this.attachments) if (a.capture_id === captureId && !a.item_id) a.item_id = itemId;
+  }
+  async listAttachmentsByItem(itemId: string) {
+    return this.attachments.filter((a) => a.item_id === itemId).map((a) => ({ ...a }));
+  }
+  async getAttachment(id: string) {
+    const a = this.attachments.find((x) => x.id === id);
+    return a ? { ...a } : null;
   }
   async listProjects(activeOnly = true) {
     return this.projects.filter((p) => !activeOnly || p.is_active);
@@ -178,6 +187,43 @@ export class FakeStore implements Store {
   async countNeedsReview(since?: Date) {
     return [...this.items.values()].filter((i) => i.status === 'needs_review' && (!since || i.created_at >= since)).length;
   }
+  async listItems(filter: ItemListFilter = {}): Promise<Item[]> {
+    const limit = filter.limit === undefined ? 50 : Math.min(100, Math.max(1, Math.trunc(filter.limit)));
+    const rank = (i: Item) => (i.due_at ?? i.remind_at)?.getTime() ?? Number.POSITIVE_INFINITY;
+    return [...this.items.values()]
+      .filter((i) => {
+        if (filter.status === 'active') {
+          if (i.status !== 'open' && i.status !== 'needs_review') return false;
+        } else if (filter.status) {
+          if (i.status !== filter.status) return false;
+        } else if (i.status === 'archived') return false;
+        if (filter.scope && i.scope !== filter.scope) return false;
+        if (filter.kind && i.kind !== filter.kind) return false;
+        if (filter.projectId === 'none' && i.project_id !== null) return false;
+        if (filter.projectId && filter.projectId !== 'none' && i.project_id !== filter.projectId) return false;
+        return true;
+      })
+      .sort((a, b) =>
+        filter.sort === 'recent'
+          ? b.created_at.getTime() - a.created_at.getTime()
+          : filter.status === 'done'
+          ? b.updated_at.getTime() - a.updated_at.getTime()
+          : rank(a) - rank(b) ||
+            Number(b.priority === 'high') - Number(a.priority === 'high') ||
+            b.updated_at.getTime() - a.updated_at.getTime(),
+      )
+      .slice(0, limit)
+      .map((i) => ({ ...i }));
+  }
+  async getStats(sinceDayStart: Date): Promise<DashboardStats> {
+    const all = [...this.items.values()];
+    return {
+      openTasks: all.filter((i) => i.status === 'open' && (i.kind === 'task' || i.kind === 'reminder')).length,
+      needsReview: all.filter((i) => i.status === 'needs_review').length,
+      doneToday: all.filter((i) => i.status === 'done' && i.updated_at >= sinceDayStart).length,
+      totalActive: all.filter((i) => i.status === 'open' || i.status === 'needs_review').length,
+    };
+  }
   async fullTextSearch() {
     return this.ftsResults;
   }
@@ -262,6 +308,7 @@ export class FakeAi implements AiService {
   isLocal = false;
   classifyCalls: ChatRequest[] = [];
   editCalls: ChatRequest[] = [];
+  answerCalls: ChatRequest[] = [];
   classification: Classification | Error = { items: [], attachment_extractions: [] };
   editPatch: EditPatch = emptyPatch();
   embedResult: number[] | null | Error = new Array(768).fill(0.01);
@@ -276,7 +323,8 @@ export class FakeAi implements AiService {
     this.editCalls.push(req);
     return this.editPatch;
   }
-  async answer() {
+  async answer(req: ChatRequest) {
+    this.answerCalls.push(req);
     return this.answerText;
   }
   async embed() {

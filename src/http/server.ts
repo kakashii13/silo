@@ -2,13 +2,24 @@ import { serve } from '@hono/node-server';
 import { webhookCallback, type Bot } from 'grammy';
 import { Hono } from 'hono';
 import type { Logger } from 'pino';
+import { createApiApp, type WebServices } from './api.js';
+import { securityHeaders } from './auth.js';
+import { mountWebRoutes } from './web.js';
 
 export interface HealthChecks {
   db: () => Promise<boolean>;
   queue: () => Promise<boolean>;
 }
 
-export function buildApp(checks: HealthChecks, opts: { startedAt: Date; version: string; webhook?: { bot: Bot; path: string; secret?: string } }): Hono {
+export interface BuildAppOptions {
+  startedAt: Date;
+  version: string;
+  webhook?: { bot: Bot; path: string; secret?: string };
+  /** Web App (PWA). Si falta o el modo es 'off', no se monta nada (fail-closed). */
+  web?: WebServices;
+}
+
+export function buildApp(checks: HealthChecks, opts: BuildAppOptions): Hono {
   const app = new Hono();
 
   app.get('/health', async (c) => {
@@ -24,11 +35,18 @@ export function buildApp(checks: HealthChecks, opts: { startedAt: Date; version:
     );
   });
 
-  app.get('/', (c) => c.text('Silo está vivo. Ver /health'));
-
+  // El webhook de Telegram queda siempre fuera de la auth web (lo protege secretToken).
   if (opts.webhook) {
     const handler = webhookCallback(opts.webhook.bot, 'hono', { ...(opts.webhook.secret ? { secretToken: opts.webhook.secret } : {}) });
     app.post(opts.webhook.path, (c) => handler(c));
+  }
+
+  if (opts.web && opts.web.auth.mode !== 'off') {
+    app.use('*', securityHeaders);
+    app.route('/api', createApiApp(opts.web));
+    mountWebRoutes(app, opts.web);
+  } else {
+    app.get('/', (c) => c.text('Silo está vivo. Ver /health'));
   }
   return app;
 }
