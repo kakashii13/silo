@@ -1,0 +1,316 @@
+import { randomUUID } from 'node:crypto';
+import type { Classification, EditPatch } from '../../src/ai/schemas.js';
+import type { AiService, ChatRequest } from '../../src/ai/service.js';
+import type { Keyboard } from '../../src/bot/format.js';
+import type {
+  Attachment,
+  CaptureStatus,
+  Correction,
+  DueReminder,
+  Item,
+  ItemPatch,
+  NewAttachment,
+  NewCapture,
+  NewCorrection,
+  NewItem,
+  Project,
+  RawCapture,
+  Reminder,
+  ReminderStatus,
+  Scope,
+  SearchHit,
+  Store,
+} from '../../src/domain.js';
+import type { Messenger } from '../../src/messenger.js';
+
+export class FakeStore implements Store {
+  captures = new Map<string, RawCapture>();
+  attachments: Attachment[] = [];
+  projects: Project[] = [];
+  items = new Map<string, Item>();
+  embeddings = new Map<string, number[]>();
+  reminders: Reminder[] = [];
+  corrections: Correction[] = [];
+  settings = new Map<string, unknown>();
+  ftsResults: SearchHit[] = [];
+  vecResults: SearchHit[] = [];
+  fallbackResults: SearchHit[] = [];
+  private clock = 0;
+
+  private tick(): Date {
+    this.clock += 1;
+    return new Date(Date.UTC(2026, 11, 15, 12, 0, 0) + this.clock);
+  }
+
+  async createCapture(capture: NewCapture, attachments: NewAttachment[]): Promise<RawCapture> {
+    const c: RawCapture = {
+      id: randomUUID(),
+      ...capture,
+      status: 'pending',
+      error_message: null,
+      retry_count: 0,
+      created_at: this.tick(),
+      processed_at: null,
+    };
+    this.captures.set(c.id, c);
+    for (const a of attachments) {
+      this.attachments.push({
+        id: randomUUID(),
+        capture_id: c.id,
+        item_id: null,
+        kind: a.kind,
+        storage_path: a.storage_path ?? null,
+        source_url: a.source_url ?? null,
+        mime_type: a.mime_type ?? null,
+        original_filename: a.original_filename ?? null,
+        extracted_text: a.extracted_text ?? null,
+        metadata: a.metadata ?? {},
+        created_at: this.tick(),
+      });
+    }
+    return c;
+  }
+  async getCapture(id: string) {
+    return this.captures.get(id) ?? null;
+  }
+  async setCaptureStatus(id: string, status: CaptureStatus, error: string | null = null) {
+    const c = this.captures.get(id);
+    if (c) Object.assign(c, { status, error_message: error });
+  }
+  async incrementCaptureRetry(id: string) {
+    const c = this.captures.get(id);
+    if (c) c.retry_count += 1;
+  }
+  async listAttachments(captureId: string) {
+    return this.attachments.filter((a) => a.capture_id === captureId).map((a) => ({ ...a }));
+  }
+  async updateAttachment(id: string, patch: { extracted_text?: string | null; metadata?: Record<string, unknown> }) {
+    const a = this.attachments.find((x) => x.id === id);
+    if (!a) return;
+    if (patch.extracted_text != null) a.extracted_text = patch.extracted_text;
+    if (patch.metadata) a.metadata = { ...a.metadata, ...patch.metadata };
+  }
+  async linkAttachmentsToItem(captureId: string, itemId: string) {
+    for (const a of this.attachments) if (a.capture_id === captureId && !a.item_id) a.item_id = itemId;
+  }
+  async listProjects(activeOnly = true) {
+    return this.projects.filter((p) => !activeOnly || p.is_active);
+  }
+  async createProject(p: { scope: Scope; name: string; slug: string; aliases: string[]; description?: string | null }) {
+    const project: Project = { id: randomUUID(), description: p.description ?? null, is_active: true, created_at: this.tick(), ...p };
+    this.projects.push(project);
+    return project;
+  }
+  async insertItem(n: NewItem): Promise<Item> {
+    const now = this.tick();
+    const item: Item = {
+      id: randomUUID(),
+      capture_id: n.capture_id ?? null,
+      scope: n.scope,
+      kind: n.kind,
+      status: n.status,
+      title: n.title,
+      summary: n.summary ?? null,
+      body_md: n.body_md ?? null,
+      project_id: n.project_id ?? null,
+      tags: n.tags ?? [],
+      people: n.people ?? [],
+      priority: n.priority ?? 'normal',
+      due_at: n.due_at ?? null,
+      remind_at: n.remind_at ?? null,
+      confidence: n.confidence ?? null,
+      telegram_chat_id: n.telegram_chat_id ?? null,
+      telegram_receipt_msg_id: null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.items.set(item.id, item);
+    return { ...item };
+  }
+  async getItem(id: string) {
+    const i = this.items.get(id);
+    return i ? { ...i } : null;
+  }
+  async getItemByReceipt(chatId: number, messageId: number) {
+    const i = [...this.items.values()].find((x) => x.telegram_chat_id === chatId && x.telegram_receipt_msg_id === messageId);
+    return i ? { ...i } : null;
+  }
+  async updateItem(id: string, patch: ItemPatch) {
+    const i = this.items.get(id);
+    if (!i) throw new Error('not found');
+    Object.assign(i, patch, { updated_at: this.tick() });
+    return { ...i };
+  }
+  async setItemEmbedding(id: string, embedding: number[]) {
+    this.embeddings.set(id, embedding);
+  }
+  async setItemReceipt(id: string, chatId: number, messageId: number) {
+    const i = this.items.get(id);
+    if (i) Object.assign(i, { telegram_chat_id: chatId, telegram_receipt_msg_id: messageId });
+  }
+  async getItemsByIds(ids: string[]) {
+    return ids.map((id) => this.items.get(id)).filter((x): x is Item => Boolean(x));
+  }
+  async listItemsByCapture(captureId: string) {
+    return [...this.items.values()].filter((i) => i.capture_id === captureId);
+  }
+  async privateItemIds(ids: string[]) {
+    const out = new Set<string>();
+    for (const id of ids) {
+      const item = this.items.get(id);
+      const cap = item?.capture_id ? this.captures.get(item.capture_id) : undefined;
+      if (cap?.forwarded_meta.overrides?.isPrivate) out.add(id);
+    }
+    return out;
+  }
+  async listDueItems(until: Date) {
+    return [...this.items.values()].filter((i) => {
+      const d = i.due_at ?? i.remind_at;
+      return (i.status === 'open' || i.status === 'needs_review') && d && d <= until;
+    });
+  }
+  async listPending(scope?: Scope) {
+    return [...this.items.values()].filter((i) => i.status === 'open' && (!scope || i.scope === scope));
+  }
+  async listNeedsReview(limit = 10) {
+    return [...this.items.values()].filter((i) => i.status === 'needs_review').slice(0, limit);
+  }
+  async countNeedsReview(since?: Date) {
+    return [...this.items.values()].filter((i) => i.status === 'needs_review' && (!since || i.created_at >= since)).length;
+  }
+  async fullTextSearch() {
+    return this.ftsResults;
+  }
+  async vectorSearch() {
+    return this.vecResults;
+  }
+  async fallbackSearch() {
+    return this.fallbackResults;
+  }
+  async scheduleReminder(itemId: string, triggerAt: Date, status: ReminderStatus = 'scheduled') {
+    await this.cancelReminders(itemId);
+    const r: Reminder = { id: randomUUID(), item_id: itemId, trigger_at: triggerAt, status, attempts: 0, last_sent_at: null, created_at: this.tick() };
+    this.reminders.push(r);
+    return r;
+  }
+  async cancelReminders(itemId: string) {
+    for (const r of this.reminders) if (r.item_id === itemId && (r.status === 'scheduled' || r.status === 'snoozed')) r.status = 'cancelled';
+  }
+  async listDueReminders(now: Date): Promise<DueReminder[]> {
+    return this.reminders
+      .filter((r) => (r.status === 'scheduled' || r.status === 'snoozed') && r.trigger_at <= now)
+      .map((r) => ({ reminder: r, item: this.items.get(r.item_id)! }))
+      .filter((d) => d.item && (d.item.status === 'open' || d.item.status === 'needs_review'));
+  }
+  async markRemindersSent(ids: string[], at: Date) {
+    for (const r of this.reminders) if (ids.includes(r.id)) Object.assign(r, { status: 'sent', attempts: r.attempts + 1, last_sent_at: at });
+  }
+  async completeReminders(itemId: string) {
+    for (const r of this.reminders) if (r.item_id === itemId && r.status !== 'cancelled' && r.status !== 'done') r.status = 'done';
+  }
+  async addCorrection(c: NewCorrection) {
+    this.corrections.push({ id: randomUUID(), created_at: this.tick(), ...c });
+  }
+  async recentCorrections(limit: number) {
+    return [...this.corrections]
+      .reverse()
+      .slice(0, limit)
+      .map((c) => ({ ...c, item_title: this.items.get(c.item_id)?.title ?? null }));
+  }
+  async getSetting<T>(key: string) {
+    return (this.settings.get(key) as T | undefined) ?? null;
+  }
+  async setSetting(key: string, value: unknown) {
+    this.settings.set(key, value);
+  }
+  async exportAll() {
+    return { items: [...this.items.values()] };
+  }
+  async ping() {
+    return true;
+  }
+
+  activeReminders(itemId: string) {
+    return this.reminders.filter((r) => r.item_id === itemId && (r.status === 'scheduled' || r.status === 'snoozed'));
+  }
+}
+
+export interface SentMessage {
+  chatId: number;
+  messageId: number;
+  text: string;
+  keyboard?: Keyboard;
+  edited: boolean;
+}
+
+export class FakeMessenger implements Messenger {
+  messages: SentMessage[] = [];
+  private nextId = 1000;
+  async send(chatId: number, text: string, keyboard?: Keyboard) {
+    const messageId = this.nextId++;
+    this.messages.push({ chatId, messageId, text, ...(keyboard ? { keyboard } : {}), edited: false });
+    return messageId;
+  }
+  async edit(chatId: number, messageId: number, text: string, keyboard?: Keyboard) {
+    this.messages.push({ chatId, messageId, text, ...(keyboard ? { keyboard } : {}), edited: true });
+  }
+}
+
+export class FakeAi implements AiService {
+  provider: AiService['provider'] = 'gemini';
+  multimodal = true;
+  isLocal = false;
+  classifyCalls: ChatRequest[] = [];
+  editCalls: ChatRequest[] = [];
+  classification: Classification | Error = { items: [], attachment_extractions: [] };
+  editPatch: EditPatch = emptyPatch();
+  embedResult: number[] | null | Error = new Array(768).fill(0.01);
+  answerText = 'respuesta [1]';
+
+  async classify(req: ChatRequest) {
+    this.classifyCalls.push(req);
+    if (this.classification instanceof Error) throw this.classification;
+    return this.classification;
+  }
+  async interpretEdit(req: ChatRequest) {
+    this.editCalls.push(req);
+    return this.editPatch;
+  }
+  async answer() {
+    return this.answerText;
+  }
+  async embed() {
+    if (this.embedResult instanceof Error) throw this.embedResult;
+    return this.embedResult;
+  }
+}
+
+export function emptyPatch(): EditPatch {
+  return { scope: null, kind: null, title: null, priority: null, project_slug: null, tags: null, due_at: null, remind_at: null, status: null, note: null };
+}
+
+export function makeItem(overrides: Partial<Item> = {}): Item {
+  const now = new Date('2026-12-15T15:00:00Z');
+  return {
+    id: randomUUID(),
+    capture_id: null,
+    scope: 'personal',
+    kind: 'task',
+    status: 'open',
+    title: 'Llamar a Juan',
+    summary: null,
+    body_md: null,
+    project_id: null,
+    tags: [],
+    people: [],
+    priority: 'normal',
+    due_at: null,
+    remind_at: null,
+    confidence: 0.9,
+    telegram_chat_id: 42,
+    telegram_receipt_msg_id: 500,
+    created_at: now,
+    updated_at: now,
+    ...overrides,
+  };
+}

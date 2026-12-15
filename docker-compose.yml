@@ -1,0 +1,96 @@
+# Silo — stack para Docker Compose / Dockge (/opt/stacks/silo)
+# Límites de memoria y configuración de PostgreSQL.
+name: silo
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # Ajusta permisos de ./data/uploads y ./data/backups para el usuario no-root (uid 1000) del contenedor.
+  init-perms:
+    image: busybox:1.37
+    command: ["sh", "-c", "mkdir -p /data/uploads /data/backups && chown -R 1000:1000 /data/uploads /data/backups"]
+    volumes:
+      - ./data/uploads:/data/uploads
+      - ./data/backups:/data/backups
+    restart: "no"
+
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-silo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definí POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB:-silo}
+      TZ: ${TIMEZONE:-America/Argentina/Buenos_Aires}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - effective_cache_size=128MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=30
+      - -c
+      - max_wal_size=256MB
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    # Sólo en localhost: útil para `pnpm dev` y para inspeccionar con psql. No queda expuesto a la red.
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+
+  silo:
+    build: .
+    image: silo:latest
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    depends_on:
+      db:
+        condition: service_healthy
+      init-perms:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=192
+      DATA_DIR: /data
+      PORT: 3100
+      DATABASE_URL: postgres://${POSTGRES_USER:-silo}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-silo}
+    volumes:
+      - ./data/uploads:/data/uploads
+      - ./data/backups:/data/backups
+    ports:
+      # Por defecto sólo en localhost. Definí SILO_BIND_HOST=0.0.0.0 para exponerlo en la LAN.
+      - "${SILO_BIND_HOST:-127.0.0.1}:${SILO_PORT:-3100}:3100"
+    logging: *default-logging
+
+  # IA local opcional (no se levanta por defecto): docker compose --profile local-ai up -d
+  # Elegí un modelo compatible con la memoria disponible.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    mem_limit: 2g
+    environment:
+      OLLAMA_KEEP_ALIVE: 5m
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ./data/ollama:/root/.ollama
+    logging: *default-logging

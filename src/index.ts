@@ -1,0 +1,168 @@
+import { readFile } from 'node:fs/promises';
+import { createAiService } from './ai/service.js';
+import { BOT_COMMANDS, createBot, setupBot } from './bot/bot.js';
+import { Ingestor } from './bot/ingest.js';
+import { TelegramMessenger } from './bot/telegram-messenger.js';
+import { loadConfig, scheduleConfigFrom } from './config.js';
+import { runMigrations } from './db/migrate.js';
+import { createPool } from './db/pool.js';
+import { PgStore } from './db/store.js';
+import { fetchLinkSnapshot } from './extract/links.js';
+import { extractPdfText } from './extract/pdf.js';
+import { buildApp, startHttpServer } from './http/server.js';
+import { createLogger } from './logger.js';
+import { createFallbackItem, processCapture, type PipelineDeps } from './pipeline/process-capture.js';
+import { startQueue } from './queue/boss.js';
+import { dispatchReminders } from './reminders/dispatcher.js';
+import { eveningReview, morningBriefing, runBackup } from './reminders/rituals.js';
+
+const VERSION = '0.1.0';
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const logger = createLogger(config.LOG_LEVEL, config.NODE_ENV === 'development');
+  logger.info({ provider: config.LLM_PROVIDER, mode: config.TELEGRAM_MODE, tz: config.TIMEZONE }, 'Iniciando Silo');
+
+  const pool = createPool(config.DATABASE_URL, config.DATABASE_POOL_MAX);
+  pool.on('error', (err) => logger.error({ err }, 'Error en el pool de Postgres'));
+  const applied = await runMigrations(pool, logger);
+  if (applied.length) logger.info({ applied }, 'Migraciones aplicadas');
+
+  const store = new PgStore(pool);
+  const ai = createAiService(config, logger);
+  const bot = createBot(config);
+  const messenger = new TelegramMessenger(bot.api, logger);
+  const now = () => new Date();
+  const schedule = scheduleConfigFrom(config);
+  const chatId = config.ALLOWED_TELEGRAM_USER_ID; // en chats privados, chat_id == user_id
+
+  const pipelineDeps: PipelineDeps = {
+    store,
+    ai,
+    messenger,
+    logger,
+    config: {
+      timezone: config.TIMEZONE,
+      confidenceThreshold: config.CONFIDENCE_THRESHOLD,
+      dataDir: config.DATA_DIR,
+      linkFetchEnabled: config.LINK_FETCH_ENABLED,
+    },
+    readFile: async (p) => new Uint8Array(await readFile(p)),
+    fetchLink: (url) => fetchLinkSnapshot(url),
+    extractPdf: extractPdfText,
+    now,
+  };
+  const ritualDeps = { store, messenger, logger, schedule, chatId, now };
+
+  const queue = await startQueue(
+    {
+      connectionString: config.DATABASE_URL,
+      timezone: config.TIMEZONE,
+      morningCron: config.MORNING_BRIEFING_CRON,
+      eveningCron: config.EVENING_REVIEW_CRON,
+      backupCron: config.BACKUP_CRON,
+    },
+    {
+      processCapture: async ({ captureId }, meta) => {
+        try {
+          await processCapture(pipelineDeps, captureId);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          await store.incrementCaptureRetry(captureId).catch(() => undefined);
+          if (meta.isLastAttempt) {
+            logger.error({ err, captureId }, 'Captura falló definitivamente: creando ítem de rescate');
+            await createFallbackItem(pipelineDeps, captureId, message);
+            return; // no relanzamos: el dato quedó a salvo como needs_review
+          }
+          logger.warn({ err, captureId, retry: meta.retryCount }, 'Falló el procesamiento, se reintentará');
+          await store.setCaptureStatus(captureId, 'pending', message).catch(() => undefined);
+          throw err;
+        }
+      },
+      dispatchReminders: async () => {
+        await dispatchReminders(ritualDeps);
+      },
+      morningBriefing: async () => {
+        await morningBriefing(ritualDeps);
+      },
+      eveningReview: async () => {
+        await eveningReview(ritualDeps);
+      },
+      backup: async () => {
+        await runBackup({ store, logger, dataDir: config.DATA_DIR, timezone: config.TIMEZONE, retentionDays: config.BACKUP_RETENTION_DAYS, now });
+      },
+    },
+    logger,
+  );
+
+  const ingestor = new Ingestor({
+    api: bot.api,
+    botToken: config.TELEGRAM_BOT_TOKEN,
+    store,
+    messenger,
+    logger,
+    dataDir: config.DATA_DIR,
+    maxFileBytes: config.MAX_FILE_MB * 1024 * 1024,
+    burstWindowMs: config.BURST_WINDOW_MS,
+    enqueue: (id) => queue.enqueueCapture(id),
+  });
+
+  setupBot(bot, { config, store, ai, messenger, logger, ingestor: () => ingestor, now });
+  await bot.init();
+  await bot.api.setMyCommands(BOT_COMMANDS).catch((err) => logger.warn({ err }, 'No se pudieron registrar los comandos'));
+
+  const webhookPath = '/telegram/webhook';
+  const app = buildApp(
+    { db: () => store.ping(), queue: () => queue.healthy() },
+    {
+      startedAt: new Date(),
+      version: VERSION,
+      ...(config.TELEGRAM_MODE === 'webhook'
+        ? { webhook: { bot, path: webhookPath, ...(config.TELEGRAM_WEBHOOK_SECRET ? { secret: config.TELEGRAM_WEBHOOK_SECRET } : {}) } }
+        : {}),
+    },
+  );
+  const http = startHttpServer(app, config.PORT, logger);
+
+  if (config.TELEGRAM_MODE === 'webhook') {
+    const url = new URL(webhookPath, config.TELEGRAM_WEBHOOK_URL).toString();
+    await bot.api.setWebhook(url, {
+      allowed_updates: ['message', 'callback_query'],
+      ...(config.TELEGRAM_WEBHOOK_SECRET ? { secret_token: config.TELEGRAM_WEBHOOK_SECRET } : {}),
+    });
+    logger.info({ url }, 'Webhook de Telegram configurado');
+  } else {
+    await bot.api.deleteWebhook();
+    void bot.start({
+      allowed_updates: ['message', 'callback_query'],
+      onStart: (me) => logger.info({ bot: me.username }, 'Bot escuchando (long polling)'),
+    });
+  }
+
+  let stopping = false;
+  const shutdown = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    logger.info({ signal }, 'Apagando Silo...');
+    const force = setTimeout(() => process.exit(1), 25_000);
+    force.unref();
+    try {
+      if (config.TELEGRAM_MODE === 'polling') await bot.stop();
+      await ingestor.drain();
+      await http.close();
+      await queue.stop();
+      await pool.end();
+    } catch (err) {
+      logger.error({ err }, 'Error durante el apagado');
+    }
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+}
+
+main().catch((err) => {
+  // eslint-disable-next-line no-console
+  console.error('Error fatal al iniciar Silo:', err);
+  process.exit(1);
+});

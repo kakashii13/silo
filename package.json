@@ -1,0 +1,52 @@
+{
+  "name": "silo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Silo: captura sin fricción y segundo cerebro vía bot privado de Telegram",
+  "type": "module",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-migrations.mjs",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
+    "migrate:prod": "node --env-file-if-exists=.env dist/db/migrate-cli.js"
+  },
+  "dependencies": {
+    "@ai-sdk/google": "^4.0.139",
+    "@ai-sdk/openai-compatible": "^3.0.105",
+    "@hono/node-server": "^2.1.12",
+    "@mozilla/readability": "^0.6.0",
+    "ai": "^7.1.5",
+    "grammy": "^1.48.0",
+    "hono": "^5.0.3",
+    "linkedom": "^0.18.15",
+    "luxon": "^3.7.2",
+    "pg": "^8.23.1",
+    "pg-boss": "^12.42.0",
+    "pino": "^10.4.0",
+    "unpdf": "^3.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.7.6",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "pino-pretty": "^13.2.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@10.34.7",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
