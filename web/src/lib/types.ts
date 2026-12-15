@@ -131,3 +131,49 @@ export type ItemPatch = Partial<{
   quickDate: QuickDate;
   snooze: QuickDate;
 }>;
+
+/** Snapshot por ítem que devuelve PATCH /api/items/bulk (sirve para Deshacer). */
+export type BulkSnapshot = Pick<Item, 'id' | 'scope' | 'kind' | 'status' | 'priority' | 'project_id' | 'tags'>;
+export type BulkPatch = Partial<{
+  scope: Scope;
+  kind: Kind;
+  status: ItemStatus;
+  priority: Priority;
+  project_id: string | null;
+  inherit_project_scope: boolean;
+  add_tags: string[];
+  remove_tags: string[];
+}>;
+export type BulkResult = { updated: number; items: Item[]; previous: BulkSnapshot[]; unchanged: number; notFound: string[] };
+
+export type ProjectHealth = {
+  id: string;
+  slug: string;
+  name: string;
+  scope: Scope;
+  openTasks: number;
+  knowledge: number;
+  doneThisWeek: number;
+  lastActivityAt: string | null;
+  inactiveDays: number | null;
+};
+
+export type WeeklyReview = {
+  period: { since: string; until: string; days: number };
+  lastReviewedAt: string | null;
+  summary: {
+    doneThisWeek: number;
+    createdThisWeek: number;
+    overdue: number;
+    stalled: number;
+    needsReview: number;
+    unassigned: number;
+    totalOpenTasks: number;
+  };
+  doneItems: Item[];
+  overdueItems: Item[];
+  stalledItems: Item[];
+  needsReviewItems: Item[];
+  unassignedItems: Item[];
+  projectHealth: ProjectHealth[];
+};

@@ -331,3 +331,13 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Con la barra de acciones en lote visible, los avisos suben para no taparla. */
+body:has([data-bulk-bar]) .toast-dock {
+  bottom: calc(12rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 768px) {
+  body:has([data-bulk-bar]) .toast-dock {
+    bottom: 8.5rem;
+  }
+}

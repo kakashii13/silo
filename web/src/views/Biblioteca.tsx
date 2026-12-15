@@ -2,11 +2,13 @@
 // lista/grilla y paginación real ("Cargar más").
 import { BookOpen, LayoutGrid, List, Plus, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { BulkBar, SelectToggle } from '../components/BulkBar';
 import { KnowledgeList, LoadMoreFooter, type CardLayout } from '../components/KnowledgeCard';
 import { Button, Empty, ErrorBox, Loading, Pill, Segmented } from '../components/ui';
 import { api, qs } from '../lib/api';
 import { useApp, useAsync } from '../lib/app';
 import { usePagedItems } from '../lib/paged';
+import { SelectionContext, useSelection } from '../lib/selection';
 import { storage } from '../lib/storage';
 import type { Facets, ItemSort, Kind } from '../lib/types';
 
@@ -54,6 +56,7 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
   const [layout, setLayoutState] = useState<CardLayout>(readLayout);
   const [allTags, setAllTags] = useState(false);
   const qDebounced = useDebounced(q.trim(), 250);
+  const selection = useSelection();
 
   const setKind = (v: KindFilter) => setKindState((prefs.kind = v));
   const setProjectId = (v: string) => setProjectIdState((prefs.projectId = v));
@@ -78,6 +81,7 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
   const tags = facets.data?.tags ?? [];
   const shownTags = allTags ? tags : tags.slice(0, TAGS_COLLAPSED);
   const filtered = Boolean(kind || projectId || tag || q.trim());
+  const visibleIds = paged.items?.map((i) => i.id) ?? [];
   const clear = () => {
     setKind('');
     setProjectId('');
@@ -87,6 +91,7 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
   };
 
   return (
+    <SelectionContext.Provider value={selection}>
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <div className="scroll-x" role="group" aria-label="Tipo">
@@ -97,6 +102,7 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
           ))}
         </div>
         <span className="flex-1" />
+        <SelectToggle selection={selection} visibleIds={visibleIds} />
         <Segmented<CardLayout>
           label="Vista"
           size="sm"
@@ -202,6 +208,8 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
       ) : null}
       {paged.items?.length ? <KnowledgeList items={paged.items} layout={layout} showScope={scope === 'all'} /> : null}
       <LoadMoreFooter shown={paged.items?.length ?? 0} total={paged.total} hasMore={paged.hasMore} loading={paged.loadingMore} onMore={paged.loadMore} />
+      <BulkBar selection={selection} visibleIds={visibleIds} />
     </div>
+    </SelectionContext.Provider>
   );
 }

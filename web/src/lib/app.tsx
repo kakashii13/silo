@@ -42,6 +42,9 @@ export type AppApi = {
   closeCreateModal: () => void;
   projectsManagerOpen: boolean;
   setProjectsManagerOpen: (v: boolean) => void;
+  /** Paleta de comandos (Ctrl/⌘ + K). */
+  paletteOpen: boolean;
+  setPaletteOpen: (v: boolean | ((prev: boolean) => boolean)) => void;
   logout: () => Promise<void>;
 };
 
@@ -65,6 +68,7 @@ export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; on
   const [unassignedCounts, setUnassignedCounts] = useState<ProjectItemCounts>(EMPTY_COUNTS);
   const [createDefaults, setCreateDefaults] = useState<CreateDefaults | null>(null);
   const [projectsManagerOpen, setProjectsManagerOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [mutedUntil, setMutedUntil] = useState<string | null>(null);
   const [reviewCount, setReviewCount] = useState<number | null>(null);
   const [version, setVersion] = useState(0);
@@ -162,6 +166,8 @@ export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; on
       closeCreateModal,
       projectsManagerOpen,
       setProjectsManagerOpen,
+      paletteOpen,
+      setPaletteOpen,
       logout,
     }),
     [
@@ -183,6 +189,7 @@ export function AppProvider({ auth, onLogout, children }: { auth: AuthStatus; on
       openCreateModal,
       closeCreateModal,
       projectsManagerOpen,
+      paletteOpen,
       logout,
     ],
   );

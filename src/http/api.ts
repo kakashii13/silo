@@ -32,6 +32,7 @@ import { applyItemChange, refreshReceipt, type CorrectionDeps } from '../pipelin
 import { embeddingText, indexItemChunks } from '../pipeline/process-capture.js';
 import { syncReminder } from '../pipeline/reminders.js';
 import { getMutedUntil, MUTED_UNTIL_KEY } from '../reminders/dispatcher.js';
+import { buildWeeklyReview, WEEKLY_REVIEW_LAST_AT_KEY } from '../reminders/weekly.js';
 import { buildKnowledgeGraph, buildRelatedItems, type RelatedItem } from '../search/graph.js';
 import { hybridSearch } from '../search/hybrid.js';
 import { endOfDay, parseLocalDateTime, QUICK_DATE_OPTIONS, resolveQuickDate, startOfDay, type QuickDateOption } from '../time.js';
@@ -156,6 +157,49 @@ const graphQuerySchema = z.object({
   includeDone: z.enum(['true', 'false']).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
 });
+
+/** Máximo de etiquetas que conserva un ítem tras una acción en lote. */
+const MAX_ITEM_TAGS = 30;
+const uuid = z.string().regex(UUID_RE);
+const bulkTagList = z.array(z.string().trim().min(1).max(80)).min(1).max(20);
+
+const bulkPatchSchema = z
+  .object({
+    scope: z.enum(SCOPES).optional(),
+    kind: z.enum(KINDS).optional(),
+    status: z.enum(ITEM_STATUSES).optional(),
+    priority: z.enum(PRIORITIES).optional(),
+    project_id: uuid.nullable().optional(),
+    inherit_project_scope: z.boolean().optional(),
+    add_tags: bulkTagList.optional(),
+    remove_tags: bulkTagList.optional(),
+  })
+  .strict()
+  .refine(
+    (p) => (['scope', 'kind', 'status', 'priority', 'project_id', 'add_tags', 'remove_tags'] as const).some((k) => p[k] !== undefined),
+    { message: 'El patch no tiene cambios' },
+  );
+
+/** Snapshot por ítem para "Deshacer" (lo devuelve el propio endpoint en `previous`). */
+const restoreEntrySchema = z
+  .object({
+    id: uuid,
+    scope: z.enum(SCOPES),
+    kind: z.enum(KINDS),
+    status: z.enum(ITEM_STATUSES),
+    priority: z.enum(PRIORITIES),
+    project_id: uuid.nullable(),
+    tags: z.array(z.string().max(80)).max(50),
+  })
+  .strict();
+
+const bulkSchema = z.union([
+  z.object({ ids: z.array(uuid).min(1).max(100), patch: bulkPatchSchema }).strict(),
+  z.object({ restore: z.array(restoreEntrySchema).min(1).max(100) }).strict(),
+]);
+
+/** Receipts de Telegram que se re-editan como máximo por lote (evita inundar el chat). */
+const BULK_RECEIPT_REFRESH_MAX = 5;
 
 const DANGEROUS_MIME_RE = /html|svg|javascript|ecmascript|xml/i;
 
@@ -378,6 +422,100 @@ export function createApiApp(s: WebServices): Hono<Env> {
       await indexItemChunks(s, item, [], false);
     })().catch((err: unknown) => s.logger.warn({ err, itemId: item.id }, 'No se pudieron indexar los chunks del ítem creado desde la web'));
     return c.json({ item }, 201);
+  });
+
+  // Acciones en lote: mover de proyecto, cambiar ámbito/tipo/estado/prioridad y etiquetas, o
+  // restaurar el snapshot `previous` de un lote anterior (Deshacer). Debe ir antes de /items/:id.
+  api.patch('/items/bulk', async (c) => {
+    const parsed = bulkSchema.safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Cuerpo inválido', z.flattenError(parsed.error).fieldErrors);
+    const body = parsed.data;
+    const plans = new Map<string, (item: Item) => ItemPatch>();
+    let projectIds: string[] = [];
+
+    if ('restore' in body) {
+      for (const entry of body.restore) {
+        const { id, ...snapshot } = entry;
+        // Las etiquetas vuelven tal cual estaban (sin normalizar mayúsculas de importaciones viejas).
+        const tags = [...new Set(snapshot.tags)];
+        plans.set(id.toLowerCase(), () => ({ ...snapshot, tags }));
+        if (snapshot.project_id) projectIds.push(snapshot.project_id);
+      }
+    } else {
+      const p = body.patch;
+      let inheritedScope: Scope | undefined;
+      if (p.project_id) {
+        const project = await s.store.getProject(p.project_id);
+        if (!project) return c.json({ error: 'Proyecto inexistente' }, 404);
+        if (p.inherit_project_scope && !p.scope) inheritedScope = project.scope;
+      }
+      const add = p.add_tags ? normalizeList(p.add_tags, true) : [];
+      const remove = new Set(p.remove_tags ? normalizeList(p.remove_tags, true) : []);
+      const build = (item: Item): ItemPatch => {
+        const patch: ItemPatch = {};
+        const scope = p.scope ?? inheritedScope;
+        if (scope) patch.scope = scope;
+        if (p.kind) patch.kind = p.kind;
+        if (p.status) patch.status = p.status;
+        if (p.priority) patch.priority = p.priority;
+        if (p.project_id !== undefined) patch.project_id = p.project_id;
+        if (add.length || remove.size) {
+          const kept = item.tags.filter((t) => !remove.has(t.toLowerCase()));
+          const lower = new Set(kept.map((t) => t.toLowerCase()));
+          for (const t of add) {
+            if (remove.has(t) || lower.has(t)) continue;
+            lower.add(t);
+            kept.push(t);
+          }
+          patch.tags = kept.slice(0, Math.max(MAX_ITEM_TAGS, item.tags.length));
+        }
+        return patch;
+      };
+      for (const id of body.ids) plans.set(id.toLowerCase(), build);
+    }
+
+    projectIds = [...new Set(projectIds)];
+    if (projectIds.length) {
+      const known = new Set((await s.store.listProjects(false)).map((p) => p.id));
+      if (projectIds.some((id) => !known.has(id))) return c.json({ error: 'Proyecto inexistente' }, 404);
+    }
+
+    const ids = [...plans.keys()];
+    const items = await s.store.getItemsByIds(ids);
+    if (!items.length) return c.json({ error: 'No se encontraron los ítems' }, 404);
+    const found = new Set(items.map((i) => i.id.toLowerCase()));
+
+    const previous: Array<Pick<Item, 'id' | 'scope' | 'kind' | 'status' | 'priority' | 'project_id' | 'tags'>> = [];
+    const updated: Item[] = [];
+    // Secuencial: cada cambio registra correcciones y sincroniza recordatorios; el pool es chico.
+    for (const item of items) {
+      const plan = plans.get(item.id.toLowerCase());
+      if (!plan) continue;
+      const snapshot = { id: item.id, scope: item.scope, kind: item.kind, status: item.status, priority: item.priority, project_id: item.project_id, tags: [...item.tags] };
+      const result = await applyItemChange(correctionDeps, item, plan(item));
+      if (result.changed.length === 0) continue;
+      previous.push(snapshot);
+      updated.push(result.item);
+    }
+
+    const withReceipt = updated.filter((i) => i.telegram_chat_id && i.telegram_receipt_msg_id);
+    if (withReceipt.length > 0 && withReceipt.length <= BULK_RECEIPT_REFRESH_MAX) {
+      for (const item of withReceipt) {
+        try {
+          await refreshReceipt(correctionDeps, item);
+        } catch (err) {
+          s.logger.warn({ err, itemId: item.id }, 'No se pudo refrescar el recibo tras la acción en lote');
+        }
+      }
+    }
+    s.logger.info({ requested: ids.length, updated: updated.length, receipts: withReceipt.length, restore: 'restore' in body }, 'Acción en lote aplicada');
+    return c.json({
+      updated: updated.length,
+      items: updated,
+      previous,
+      unchanged: items.length - updated.length,
+      notFound: ids.filter((id) => !found.has(id)),
+    });
   });
 
   api.get('/items/:id', async (c) => {
@@ -645,6 +783,21 @@ export function createApiApp(s: WebServices): Hono<Env> {
       description: description?.trim() || null,
     });
     return c.json({ project }, 201);
+  });
+
+  // ------------------------------------------------------------------ Revisión semanal
+  api.get('/review/weekly', async (c) => {
+    const parsed = z.object({ scope: z.enum(SCOPES).optional() }).safeParse(c.req.query());
+    if (!parsed.success) return badRequest(c, 'Parámetros inválidos', z.flattenError(parsed.error).fieldErrors);
+    const scope = parsed.data.scope;
+    const data = await buildWeeklyReview(s.store, { now: s.now(), timezone: tz, ...(scope ? { scope } : {}) });
+    return c.json(data);
+  });
+
+  api.post('/review/weekly/complete', async (c) => {
+    const lastReviewedAt = s.now().toISOString();
+    await s.store.setSetting(WEEKLY_REVIEW_LAST_AT_KEY, lastReviewedAt);
+    return c.json({ lastReviewedAt });
   });
 
   // ------------------------------------------------------------------ Silencio

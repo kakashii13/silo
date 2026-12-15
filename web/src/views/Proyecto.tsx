@@ -2,6 +2,7 @@
 // Tareas · Notas y Docs · Todos · Mapa (cargado de forma diferida y fijo en el proyecto).
 import { Archive, BookOpen, FolderX, ListChecks, Pencil, Plus, RotateCcw, Rows3 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { BulkBar, SelectToggle } from '../components/BulkBar';
 import { ItemCard } from '../components/ItemCard';
 import { KnowledgeCard, KnowledgeList, LoadMoreFooter } from '../components/KnowledgeCard';
 import { useToast } from '../components/Toast';
@@ -11,6 +12,7 @@ import { EMPTY_COUNTS, useApp, useAsync } from '../lib/app';
 import { SCOPE_LABELS, splitList, truncate } from '../lib/format';
 import { usePagedItems } from '../lib/paged';
 import { go } from '../lib/router';
+import { SelectionContext, useSelection, type Selection } from '../lib/selection';
 import type { Facets, Kind, Project, ProjectsResponse, Scope } from '../lib/types';
 
 const KnowledgeGraph = lazy(() => import('../components/KnowledgeGraph'));
@@ -141,22 +143,38 @@ function ProjectHub({ project }: { project: Project }) {
   );
 }
 
-function TabBar({ children, action }: { children: ReactNode; action?: ReactNode }) {
+function TabBar({ children, action, selection, visibleIds }: { children: ReactNode; action?: ReactNode; selection?: Selection; visibleIds?: string[] }) {
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
       {children}
       <span className="flex-1" />
+      {selection ? <SelectToggle selection={selection} visibleIds={visibleIds ?? []} /> : null}
       {action}
     </div>
+  );
+}
+
+/** Envuelve una pestaña con selección múltiple + barra de acciones en lote. */
+function Selectable({ selection, visibleIds, children }: { selection: Selection; visibleIds: string[]; children: ReactNode }) {
+  return (
+    <SelectionContext.Provider value={selection}>
+      {children}
+      <BulkBar selection={selection} visibleIds={visibleIds} />
+    </SelectionContext.Provider>
   );
 }
 
 function TasksTab({ project, onCreate }: { project: Project; onCreate: () => void }) {
   const [done, setDone] = useState(false);
   const paged = usePagedItems({ view: 'tareas', projectId: project.id, status: done ? 'done' : '' }, 50);
+  const selection = useSelection();
+  const visibleIds = paged.items?.map((i) => i.id) ?? [];
   return (
+    <Selectable selection={selection} visibleIds={visibleIds}>
     <div className="flex flex-col gap-3">
       <TabBar
+        selection={selection}
+        visibleIds={visibleIds}
         action={
           <Button size="sm" icon={Plus} onClick={onCreate}>
             Nueva tarea
@@ -184,6 +202,7 @@ function TasksTab({ project, onCreate }: { project: Project; onCreate: () => voi
       </div>
       <LoadMoreFooter shown={paged.items?.length ?? 0} total={paged.total} hasMore={paged.hasMore} loading={paged.loadingMore} onMore={paged.loadMore} />
     </div>
+    </Selectable>
   );
 }
 
@@ -195,9 +214,14 @@ function NotesTab({ project, onCreate }: { project: Project; onCreate: () => voi
   const paged = usePagedItems({ view: 'biblioteca', projectId: project.id, kinds, tag }, 30);
   const facets = useAsync(() => api<Facets>(`/facets${qs({ kinds, projectId: project.id })}`), [kinds, project.id, version]);
   const tags = facets.data?.tags ?? [];
+  const selection = useSelection();
+  const visibleIds = paged.items?.map((i) => i.id) ?? [];
   return (
+    <Selectable selection={selection} visibleIds={visibleIds}>
     <div className="flex flex-col gap-3">
       <TabBar
+        selection={selection}
+        visibleIds={visibleIds}
         action={
           <Button size="sm" icon={Plus} onClick={onCreate}>
             Nueva nota
@@ -235,15 +259,19 @@ function NotesTab({ project, onCreate }: { project: Project; onCreate: () => voi
       {paged.items?.length ? <KnowledgeList items={paged.items} showProject={false} /> : null}
       <LoadMoreFooter shown={paged.items?.length ?? 0} total={paged.total} hasMore={paged.hasMore} loading={paged.loadingMore} onMore={paged.loadMore} />
     </div>
+    </Selectable>
   );
 }
 
 function AllTab({ project }: { project: Project }) {
   const [sort, setSort] = useState<'recent' | 'updated'>('recent');
   const paged = usePagedItems({ view: 'recientes', projectId: project.id, sort }, 30);
+  const selection = useSelection();
+  const visibleIds = paged.items?.map((i) => i.id) ?? [];
   return (
+    <Selectable selection={selection} visibleIds={visibleIds}>
     <div className="flex flex-col gap-3">
-      <TabBar>
+      <TabBar selection={selection} visibleIds={visibleIds}>
         <Segmented<'recent' | 'updated'>
           label="Orden"
           size="sm"
@@ -265,6 +293,7 @@ function AllTab({ project }: { project: Project }) {
       </div>
       <LoadMoreFooter shown={paged.items?.length ?? 0} total={paged.total} hasMore={paged.hasMore} loading={paged.loadingMore} onMore={paged.loadMore} />
     </div>
+    </Selectable>
   );
 }
 

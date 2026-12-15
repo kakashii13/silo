@@ -5,10 +5,11 @@ import { patchItem } from '../lib/api';
 import { useApp } from '../lib/app';
 import { dayDiff, formatWhen, itemDate, KIND_LABELS, SCOPE_LABELS, SNOOZE_OPTIONS, snippet, truncate } from '../lib/format';
 import { openItem } from '../lib/router';
+import { useSelectionContext } from '../lib/selection';
 import type { Item, QuickDate } from '../lib/types';
 import { ProjectChip } from './KnowledgeCard';
 import { useToast } from './Toast';
-import { Badge, cx, KIND_ICONS, SCOPE_ICONS } from './ui';
+import { Badge, cx, KIND_ICONS, SCOPE_ICONS, SelectBox } from './ui';
 
 export function ItemMeta({ item, showScope = true, showProject = true }: { item: Item; showScope?: boolean; showProject?: boolean }) {
   const { projectById } = useApp();
@@ -48,7 +49,7 @@ export function ItemMeta({ item, showScope = true, showProject = true }: { item:
   );
 }
 
-function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void }) {
+export function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const { toast, toastError } = useToast();
@@ -124,8 +125,11 @@ export function ItemCard({ item, snooze = true, showScope = true, showProject = 
   const { toast, toastError } = useToast();
   const [leaving, setLeaving] = useState(false);
   const [checked, setChecked] = useState(item.status === 'done');
+  const selection = useSelectionContext();
+  const selecting = Boolean(selection?.active);
+  const selected = selection?.has(item.id) ?? false;
   const actionable = item.status === 'open' || item.status === 'needs_review';
-  const canSnooze = snooze && actionable && (item.kind === 'task' || item.kind === 'reminder' || Boolean(itemDate(item)));
+  const canSnooze = !selecting && snooze && actionable && (item.kind === 'task' || item.kind === 'reminder' || Boolean(itemDate(item)));
 
   const toggle = async () => {
     if (item.status === 'done') {
@@ -168,12 +172,17 @@ export function ItemCard({ item, snooze = true, showScope = true, showProject = 
   return (
     <article
       data-id={item.id}
+      data-selected={selecting ? String(selected) : undefined}
       className={cx(
         'group relative flex items-start gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 transition-[border-color,background-color,opacity,transform] hover:border-line-strong',
         item.priority === 'high' && actionable && 'border-l-2 border-l-danger',
+        selected && 'border-accent/60 bg-accent/5 ring-1 ring-accent/30',
         leaving && 'card-leaving',
       )}
     >
+      {selecting ? (
+        <SelectBox checked={selected} label={item.title} onToggle={() => selection?.toggle(item.id)} />
+      ) : (
       <button
         type="button"
         onClick={toggle}
@@ -186,13 +195,14 @@ export function ItemCard({ item, snooze = true, showScope = true, showProject = 
       >
         {checked && item.status === 'done' ? <RotateCcw className="size-3" aria-hidden /> : <Check className="size-3" strokeWidth={3} aria-hidden />}
       </button>
+      )}
       <div
         role="link"
         tabIndex={0}
         className="min-w-0 flex-1 cursor-pointer outline-none"
-        onClick={() => openItem(item.id)}
+        onClick={() => (selecting ? selection?.toggle(item.id) : openItem(item.id))}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') openItem(item.id);
+          if (e.key === 'Enter') (selecting ? selection?.toggle(item.id) : openItem(item.id));
         }}
       >
         <div className={cx('leading-snug font-medium text-fg', item.status === 'done' && 'text-fg-3 line-through decoration-fg-3/50')}>{item.title}</div>
@@ -243,3 +253,4 @@ export function GroupedByScope({ items, snooze = true }: { items: Item[]; snooze
     </div>
   );
 }
+

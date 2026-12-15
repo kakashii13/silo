@@ -48,7 +48,7 @@ Le mandás a tu bot lo que sea —texto, nota de voz, foto, captura, PDF, link o
    │        │ 5. embeddings 768d (no bloqueante)                               │
    │        └──────────────────────────────────────────────────────────────────┘
    │                                                  │
-   └──── recibos / recordatorios / briefing ◄── pg-boss cron (cada minuto, 8:30, 19:00, 3:00)
+   └──── recibos / recordatorios / briefing ◄── pg-boss cron (cada minuto, 8:30, 19:00, 3:00, dom 18:00)
 
  PostgreSQL 16 + pgvector  ◄── todo: datos, cola (pg-boss), búsqueda full-text + vectorial
  Hono  GET /health          ◄── Uptime Kuma
@@ -82,12 +82,12 @@ src/
   extract/                 links.ts, pdf.ts, files.ts
   ingest/                  shortcuts.ts (atajos), burst.ts (ventana de ráfagas)
   pipeline/                process-capture.ts, corrections.ts (botones + reply), reminders.ts
-  reminders/               dispatcher.ts (cada minuto), rituals.ts (briefing, cierre, backup)
+  reminders/               dispatcher.ts (cada minuto), rituals.ts (briefing, cierre, backup), weekly.ts (revisión semanal)
   search/                  rrf.ts (Reciprocal Rank Fusion), hybrid.ts
   queue/boss.ts            colas y schedules de pg-boss
   http/server.ts           /health + webhook; api.ts (REST /api/*), auth.ts, web.ts (sirve dist/web)
 web/                       frontend React + TypeScript + Vite + Tailwind (se compila a dist/web)
-  src/views/               Hoy, Tareas, Biblioteca, Buscar, Revisar, Mapa, Proyecto (#proyecto/:slug) e ítem (#item/:id)
+  src/views/               Hoy, Tareas, Biblioteca, Buscar, Revisar, Mapa, Semanal, Proyecto (#proyecto/:slug) e ítem (#item/:id)
   src/lib/markdown.ts      helpers puros (índice, checklists GFM, enlaces seguros)
 docs/ROADMAP.md            estado y plan de etapas
 tests/                     suite vitest (fakes en memoria, sin red ni DB)
@@ -274,6 +274,7 @@ Cada corrección se guarda y se usa como ejemplo para que la próxima clasificac
 - **08:30** briefing: vencidos + hoy, separado Trabajo (días hábiles) / Personal, y cuántos quedan para revisar.
 - **19:00** cierre: sólo si quedaron capturas del día para revisar.
 - **03:00** backup JSON automático (se guardan los últimos 14 días).
+- **Domingos 18:00** revisión semanal (`WEEKLY_REVIEW_CRON`): logros de la semana, vencidas, estancadas, para revisar, sin proyecto y proyectos sin movimiento. Respeta `/silencio`; `WEEKLY_REVIEW_CRON=off` la desactiva.
 
 ### Comandos
 
@@ -282,6 +283,7 @@ Cada corrección se guarda y se usa como ejemplo para que la próxima clasificac
 | `/hoy` | vencidos + hoy, Trabajo / Personal |
 | `/pendientes [trabajo\|personal]` | tareas y recordatorios abiertos |
 | `/revisar` | capturas para confirmar, con botones |
+| `/semanal [trabajo\|personal]` | revisión semanal: logros, vencidas, estancadas y proyectos quietos |
 | `/buscar <texto>` | búsqueda híbrida (palabras + significado) |
 | `/preguntar <pregunta>` o empezar con `¿` | respuesta citando tus notas `[1] [2]` |
 | `/proyectos` | lista de proyectos |
@@ -305,6 +307,7 @@ Todas las variables están documentadas en [`.env.example`](.env.example). Las m
 | `GEMINI_FALLBACK_MODELS` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | modelos de fallback (coma) ante 503/429/timeout; vacío = sin fallback |
 | `LLM_TIMEOUT_MS` | `30000` | timeout por intento al LLM (multimodal: mínimo 60000) |
 | `TIMEZONE` | `America/Argentina/Buenos_Aires` | zona para fechas y cron |
+| `WEEKLY_REVIEW_CRON` | `0 18 * * 0` | revisión semanal por Telegram (en `TIMEZONE`); `off` o vacío la desactiva |
 | `WORK_HOURS_START/END`, `WORK_DAYS` | `08:30`/`19:30`, `1,2,3,4,5` | horario laboral |
 | `BURST_WINDOW_MS` | `8000` | ventana de agrupación de ráfagas |
 | `CONFIDENCE_THRESHOLD` | `0.75` | debajo → *para revisar* |
@@ -319,7 +322,7 @@ Todas las variables están documentadas en [`.env.example`](.env.example). Las m
 
 ### Web App (PWA)
 
-Silo sirve una Web App instalable (React + TypeScript + Vite + Tailwind, compilada a archivos estáticos con nombres hasheados que Hono sirve desde `dist/web`) con 6 vistas — **Hoy**, **Tareas** (agrupaciones por prioridad, proyecto, fecha o estado y filtros combinables), **Biblioteca** (Notas, Docs e Ideas con filtros, etiquetas, lista/grilla y paginación), **Buscar** (búsqueda híbrida + preguntar con RAG), **Revisar** y **Mapa** (grafo de conocimiento) —, un **sidebar con proyectos** y contadores, un **hub por proyecto** (`#proyecto/:slug`: tareas, notas y docs, actividad y mapa) y una **página completa por ítem** (`#item/:id`) con lectura Markdown/GFM, checklists interactivos, índice automático, modos Leer / Editar / Dividida, propiedades y relacionados. Captura con IA (`N`), creación directa sin IA (`C`), atajos `1`–`6`, `/`, `Esc` y `Ctrl/⌘ + S`. Las dependencias del frontend son sólo de build (`devDependencies`): el contenedor final no carga React ni Vite en memoria.
+Silo sirve una Web App instalable (React + TypeScript + Vite + Tailwind, compilada a archivos estáticos con nombres hasheados que Hono sirve desde `dist/web`) con 7 vistas — **Hoy**, **Tareas** (agrupaciones por prioridad, proyecto, fecha o estado y filtros combinables), **Biblioteca** (Notas, Docs e Ideas con filtros, etiquetas, lista/grilla y paginación), **Buscar** (búsqueda híbrida + preguntar con RAG), **Revisar**, **Mapa** (grafo de conocimiento) y **Semanal** (revisión semanal guiada: KPIs, vencidas, para revisar, estancadas, sin proyecto, salud de proyectos y logros, todo accionable en el lugar) —, una **paleta de comandos** (`Ctrl/⌘ + K`: vistas, proyectos, ítems, acciones, preguntar o buscar), **acciones en lote** (modo *Seleccionar* en Tareas, Biblioteca, hub de proyecto y Semanal: mover de proyecto heredando el ámbito, ámbito, tipo, prioridad, etiquetas, hecho y archivar, con *Deshacer*), un **sidebar con proyectos** y contadores, un **hub por proyecto** (`#proyecto/:slug`: tareas, notas y docs, actividad y mapa) y una **página completa por ítem** (`#item/:id`) con lectura Markdown/GFM, checklists interactivos, índice automático, modos Leer / Editar / Dividida, propiedades y relacionados. Captura con IA (`N`), creación directa sin IA (`C`), atajos `1`–`7`, `/`, `Esc`, `Ctrl/⌘ + K` y `Ctrl/⌘ + S`. Las dependencias del frontend son sólo de build (`devDependencies`): el contenedor final no carga React ni Vite en memoria.
 
 Es **fail-closed**: con `WEB_AUTH_MODE=off` (default) no se monta nada y `/api/*` devuelve 404. Para activarla:
 

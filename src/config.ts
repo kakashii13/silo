@@ -75,6 +75,8 @@ export const configSchema = z
     MORNING_BRIEFING_CRON: z.string().default('30 8 * * *'),
     EVENING_REVIEW_CRON: z.string().default('0 19 * * *'),
     BACKUP_CRON: z.string().default('0 3 * * *'),
+    /** Resumen semanal por Telegram (domingos 18:00 por defecto). 'off' o vacío lo desactiva. */
+    WEEKLY_REVIEW_CRON: z.string().default('0 18 * * 0'),
     BACKUP_RETENTION_DAYS: z.coerce.number().int().positive().default(14),
     LINK_FETCH_ENABLED: boolish.default(true),
 

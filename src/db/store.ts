@@ -20,6 +20,7 @@ import type {
   NewItem,
   NewItemChunk,
   Project,
+  ProjectActivity,
   ProjectItemCounts,
   ProjectPatch,
   RawCapture,
@@ -373,6 +374,19 @@ export class PgStore implements Store {
       out[r.key] = { openTasks: Number(r.open_tasks), knowledge: Number(r.knowledge), totalActive: Number(r.total_active) };
     }
     return out;
+  }
+
+  async projectActivity(since: Date): Promise<ProjectActivity[]> {
+    const { rows } = await this.pool.query<{ project_id: string; done_since: number; last_activity_at: Date | null }>(
+      `SELECT project_id::text AS project_id,
+              COUNT(*) FILTER (WHERE status = 'done' AND updated_at >= $1)::int AS done_since,
+              MAX(updated_at) FILTER (WHERE status <> 'archived') AS last_activity_at
+         FROM items
+        WHERE project_id IS NOT NULL
+        GROUP BY project_id`,
+      [since],
+    );
+    return rows.map((r) => ({ project_id: r.project_id, done_since: Number(r.done_since), last_activity_at: r.last_activity_at ?? null }));
   }
 
   async listItemFacets(filter: ItemFacetFilter = {}): Promise<ItemFacets> {
@@ -748,6 +762,9 @@ function buildItemWhere(filter: ItemListFilter, qualified = false) {
   else if (filter.projectId) where.push(`${col('project_id')} = ${param(filter.projectId)}::uuid`);
   if (filter.tag) where.push(`EXISTS (SELECT 1 FROM unnest(${col('tags')}) AS t WHERE LOWER(t) = LOWER(${param(filter.tag)}))`);
   if (filter.person) where.push(`EXISTS (SELECT 1 FROM unnest(${col('people')}) AS p WHERE LOWER(p) = LOWER(${param(filter.person)}))`);
+  if (filter.updatedSince) where.push(`${col('updated_at')} >= ${param(filter.updatedSince)}::timestamptz`);
+  if (filter.updatedBefore) where.push(`${col('updated_at')} < ${param(filter.updatedBefore)}::timestamptz`);
+  if (filter.createdSince) where.push(`${col('created_at')} >= ${param(filter.createdSince)}::timestamptz`);
   const q = filter.q?.trim();
   if (q) {
     const pattern = param(`%${escapeLike(q)}%`);

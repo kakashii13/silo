@@ -8,6 +8,8 @@ import type { Messenger } from '../messenger.js';
 import { endOfDay, isMuted, isWorkDay, nowIn, startOfDay, weekdayEs } from '../time.js';
 import { getMutedUntil } from './dispatcher.js';
 
+export { weeklyReview } from './weekly.js';
+
 export interface RitualDeps {
   store: Store;
   messenger: Messenger;

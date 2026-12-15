@@ -1,8 +1,8 @@
-// Router por hash: #hoy, #tareas (alias #pendientes), #biblioteca, #buscar, #revisar, #mapa,
+// Router por hash: #hoy, #tareas (alias #pendientes), #biblioteca, #buscar, #revisar, #mapa, #semanal,
 // #proyecto/:slug e #item/:id. #biblioteca acepta ?proyecto=<id|none> como filtro inicial.
 import { useEffect, useState } from 'react';
 
-export const VIEW_KEYS = ['hoy', 'tareas', 'biblioteca', 'buscar', 'revisar', 'mapa'] as const;
+export const VIEW_KEYS = ['hoy', 'tareas', 'biblioteca', 'buscar', 'revisar', 'mapa', 'semanal'] as const;
 export type ViewKey = (typeof VIEW_KEYS)[number];
 export type Route =
   | { name: Exclude<ViewKey, 'biblioteca'> }

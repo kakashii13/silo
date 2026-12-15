@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import { Loader2 } from 'lucide-react';
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { Kind, Scope } from '../lib/types';
-import { Bell, Briefcase, FileText, Home, Lightbulb, ListChecks, StickyNote } from 'lucide-react';
+import { Bell, Briefcase, Check, FileText, Home, Lightbulb, ListChecks, StickyNote } from 'lucide-react';
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
@@ -178,5 +178,30 @@ export function Field({ label, children, className }: { label: string; children:
       <span className="text-[0.75rem] font-medium text-fg-3">{label}</span>
       {children}
     </label>
+  );
+}
+
+/** Checkbox de selección múltiple (tarjetas en modo selección). */
+export function SelectBox({ checked, label, onToggle, className }: { checked: boolean; label: string; onToggle: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={`Seleccionar: ${label}`}
+      data-select-box
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      className={cx(
+        'mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border-[1.5px] transition-colors',
+        checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong text-transparent hover:border-accent',
+        className,
+      )}
+    >
+      <Check className="size-3" strokeWidth={3} aria-hidden />
+    </button>
   );
 }

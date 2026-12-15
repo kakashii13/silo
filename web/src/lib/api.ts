@@ -1,5 +1,5 @@
 // Cliente HTTP de la API (/api). Siempre manda X-Requested-With (CSRF) y cookies same-origin.
-import type { Item, ItemPatch } from './types';
+import type { BulkPatch, BulkResult, BulkSnapshot, Item, ItemPatch } from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -60,4 +60,36 @@ export type PatchResult = { item: Item; changed: string[]; gcalUrl: string | nul
 
 export function patchItem(id: string, body: ItemPatch): Promise<PatchResult> {
   return api<PatchResult>(`/items/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+}
+
+/** El API acepta hasta 100 ítems por lote: los lotes más grandes se parten y se suman. */
+const BULK_CHUNK = 100;
+
+function chunks<T>(list: T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += BULK_CHUNK) out.push(list.slice(i, i + BULK_CHUNK));
+  return out;
+}
+
+function mergeBulk(results: BulkResult[]): BulkResult {
+  return {
+    updated: results.reduce((n, r) => n + r.updated, 0),
+    items: results.flatMap((r) => r.items),
+    previous: results.flatMap((r) => r.previous),
+    unchanged: results.reduce((n, r) => n + r.unchanged, 0),
+    notFound: results.flatMap((r) => r.notFound),
+  };
+}
+
+export async function bulkPatch(ids: string[], patch: BulkPatch): Promise<BulkResult> {
+  const results: BulkResult[] = [];
+  for (const part of chunks([...new Set(ids)])) results.push(await api<BulkResult>('/items/bulk', { method: 'PATCH', body: { ids: part, patch } }));
+  return mergeBulk(results);
+}
+
+/** Deshacer: restaura scope, tipo, estado, prioridad, proyecto y etiquetas de cada ítem. */
+export async function bulkRestore(previous: BulkSnapshot[]): Promise<BulkResult> {
+  const results: BulkResult[] = [];
+  for (const part of chunks(previous)) results.push(await api<BulkResult>('/items/bulk', { method: 'PATCH', body: { restore: part } }));
+  return mergeBulk(results);
 }

@@ -4,8 +4,9 @@ import { useApp } from '../lib/app';
 import { formatDay, KIND_LABELS, SCOPE_LABELS } from '../lib/format';
 import { plainPreview } from '../lib/markdown';
 import { openItem, openProject } from '../lib/router';
+import { useSelectionContext } from '../lib/selection';
 import type { Item, Project } from '../lib/types';
-import { Badge, Button, cx, KIND_ICONS } from './ui';
+import { Badge, Button, cx, KIND_ICONS, SelectBox } from './ui';
 
 export type CardLayout = 'list' | 'grid';
 
@@ -36,6 +37,10 @@ export function KnowledgeCard({ item, layout = 'list', showProject = true, showS
   const summary = item.summary && item.summary.trim() !== item.title.trim() ? item.summary : null;
   const preview = plainPreview(summary || item.body_md, layout === 'grid' ? 180 : 220);
   const tags = item.tags.slice(0, layout === 'grid' ? 3 : 4);
+  const selection = useSelectionContext();
+  const selecting = Boolean(selection?.active);
+  const selected = selection?.has(item.id) ?? false;
+  const activate = () => (selecting ? selection?.toggle(item.id) : openItem(item.id));
 
   return (
     <article
@@ -43,16 +48,19 @@ export function KnowledgeCard({ item, layout = 'list', showProject = true, showS
       tabIndex={0}
       data-id={item.id}
       data-knowledge-card
-      onClick={() => openItem(item.id)}
+      data-selected={selecting ? String(selected) : undefined}
+      onClick={activate}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') openItem(item.id);
+        if (e.key === 'Enter') activate();
       }}
       className={cx(
         'group flex min-w-0 cursor-pointer flex-col rounded-xl border border-line bg-surface px-4 py-3.5 transition-colors outline-none hover:border-line-strong focus-visible:border-accent',
         layout === 'grid' && 'h-full',
+        selected && 'border-accent/60 bg-accent/5 ring-1 ring-accent/30',
       )}
     >
       <div className="flex items-center gap-1.5 text-[0.75rem] font-medium text-fg-3">
+        {selecting ? <SelectBox checked={selected} label={item.title} onToggle={() => selection?.toggle(item.id)} className="mt-0 mr-1 size-[18px]" /> : null}
         <KindIcon className="size-3.5" aria-hidden />
         {KIND_LABELS[item.kind]}
         {item.status === 'needs_review' ? <Badge tone="warn" className="ml-1">Revisar</Badge> : null}

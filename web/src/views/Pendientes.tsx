@@ -2,6 +2,7 @@
 // fecha, estado), filtros combinables (proyecto, prioridad, persona, etiqueta, texto) y paginación.
 import { ListChecks, PartyPopper, Plus, Search, Settings2, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
+import { BulkBar, SelectToggle } from '../components/BulkBar';
 import { ItemList } from '../components/ItemCard';
 import { LoadMoreFooter } from '../components/KnowledgeCard';
 import { Button, Empty, ErrorBox, Loading, Pill, SectionHead, Segmented } from '../components/ui';
@@ -10,6 +11,7 @@ import { useApp, useAsync } from '../lib/app';
 import { dayDiff, itemDate, PRIORITY_LABELS } from '../lib/format';
 import { usePagedItems } from '../lib/paged';
 import { projectHref } from '../lib/router';
+import { SelectionContext, useSelection } from '../lib/selection';
 import type { Facets, Item, Priority, Project } from '../lib/types';
 
 type GroupBy = 'none' | 'priority' | 'project' | 'date' | 'status';
@@ -112,6 +114,7 @@ export function Tareas() {
   const [tag, setTagState] = useState(prefs.tag);
   const [q, setQState] = useState(prefs.q);
   const qDebounced = useDebounced(q.trim(), 250);
+  const selection = useSelection();
   const setProjectId = (v: string) => setProjectIdState((prefs.projectId = v));
   const setDone = (v: boolean) => setDoneState((prefs.done = v));
   const setGroupBy = (v: GroupBy) => setGroupByState((prefs.groupBy = v));
@@ -150,8 +153,10 @@ export function Tareas() {
   const filtered = Boolean(projectId || priority || person || tag || q.trim());
   const groups = paged.items ? groupItems(paged.items, groupBy, projectById).filter((g) => g.items.length) : [];
   const showScope = scope === 'all';
+  const visibleIds = paged.items?.map((i) => i.id) ?? [];
 
   return (
+    <SelectionContext.Provider value={selection}>
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
         <Segmented<'open' | 'done'>
@@ -174,6 +179,7 @@ export function Tareas() {
           </select>
         </label>
         <span className="flex-1" />
+        <SelectToggle selection={selection} visibleIds={visibleIds} />
         <Button size="sm" variant="ghost" icon={Settings2} onClick={() => setProjectsManagerOpen(true)} title="Gestionar proyectos">
           <span className="hidden sm:inline">Proyectos</span>
         </Button>
@@ -286,7 +292,9 @@ export function Tareas() {
         )
       ) : null}
       <LoadMoreFooter shown={paged.items?.length ?? 0} total={paged.total} hasMore={paged.hasMore} loading={paged.loadingMore} onMore={paged.loadMore} />
+      <BulkBar selection={selection} visibleIds={visibleIds} />
     </div>
+    </SelectionContext.Provider>
   );
 }
 

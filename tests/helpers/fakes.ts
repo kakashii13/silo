@@ -24,6 +24,7 @@ import type {
   NewItem,
   NewItemChunk,
   Project,
+  ProjectActivity,
   ProjectItemCounts,
   ProjectPatch,
   RawCapture,
@@ -239,6 +240,9 @@ export class FakeStore implements Store {
     if (tag && !i.tags.some((t) => t.toLowerCase() === tag)) return false;
     const person = filter.person?.toLowerCase();
     if (person && !i.people.some((p) => p.toLowerCase() === person)) return false;
+    if (filter.updatedSince && i.updated_at < filter.updatedSince) return false;
+    if (filter.updatedBefore && i.updated_at >= filter.updatedBefore) return false;
+    if (filter.createdSince && i.created_at < filter.createdSince) return false;
     const q = filter.q?.trim().toLowerCase();
     if (q && !i.title.toLowerCase().includes(q) && !(i.summary ?? '').toLowerCase().includes(q)) return false;
     return true;
@@ -288,6 +292,17 @@ export class FakeStore implements Store {
       else c.knowledge += 1;
     }
     return out;
+  }
+  async projectActivity(since: Date): Promise<ProjectActivity[]> {
+    const out = new Map<string, ProjectActivity>();
+    for (const i of this.items.values()) {
+      if (!i.project_id) continue;
+      const a = out.get(i.project_id) ?? { project_id: i.project_id, done_since: 0, last_activity_at: null };
+      if (i.status === 'done' && i.updated_at >= since) a.done_since += 1;
+      if (i.status !== 'archived' && (!a.last_activity_at || i.updated_at > a.last_activity_at)) a.last_activity_at = i.updated_at;
+      out.set(i.project_id, a);
+    }
+    return [...out.values()];
   }
   async listItemFacets(filter: ItemFacetFilter = {}): Promise<ItemFacets> {
     const items = [...this.items.values()].filter((i) => this.matchItem(i, { ...filter, status: filter.status ?? 'active' }));

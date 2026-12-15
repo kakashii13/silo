@@ -47,7 +47,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[70] flex justify-center px-4 md:bottom-6" role="status" aria-live="polite">
+      <div className="toast-dock pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[70] flex justify-center px-4 md:bottom-6" role="status" aria-live="polite">
         {current ? (
           <div key={current.id} className="pointer-events-auto flex max-w-[min(32rem,100%)] items-center gap-3 rounded-xl border border-line bg-surface py-2.5 pr-2 pl-3.5 text-sm text-fg shadow-pop">
             {current.tone === 'error' ? <AlertTriangle className="size-4 shrink-0 text-danger" aria-hidden /> : <CheckCircle2 className="size-4 shrink-0 text-ok" aria-hidden />}

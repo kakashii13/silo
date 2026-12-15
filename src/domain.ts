@@ -237,6 +237,12 @@ export type ItemListFilter = {
   person?: string;
   /** Texto libre sobre título y resumen (ILIKE). */
   q?: string;
+  /** Sólo ítems con `updated_at >= updatedSince`. */
+  updatedSince?: Date;
+  /** Sólo ítems con `updated_at < updatedBefore` (sin movimiento desde entonces). */
+  updatedBefore?: Date;
+  /** Sólo ítems con `created_at >= createdSince`. */
+  createdSince?: Date;
   limit?: number;
   offset?: number;
   /**
@@ -248,6 +254,9 @@ export type ItemListFilter = {
 
 /** Conteos de ítems activos de un proyecto (o de los ítems sin proyecto). */
 export type ProjectItemCounts = { openTasks: number; knowledge: number; totalActive: number };
+
+/** Actividad de un proyecto: ítems cerrados desde una fecha y última edición de sus ítems no archivados. */
+export type ProjectActivity = { project_id: string; done_since: number; last_activity_at: Date | null };
 
 export type FacetValue = { value: string; count: number };
 export type ItemFacets = { tags: FacetValue[]; people: FacetValue[] };
@@ -305,6 +314,8 @@ export interface Store {
   countItems(filter?: ItemListFilter): Promise<number>;
   /** Conteos de ítems activos por project_id (clave 'none' para ítems sin proyecto). */
   projectItemCounts(): Promise<Record<string, ProjectItemCounts>>;
+  /** Por proyecto con ítems: cerrados (`done`) con updated_at >= since y MAX(updated_at) de sus ítems no archivados. */
+  projectActivity(since: Date): Promise<ProjectActivity[]>;
   /** Etiquetas (top 40) y personas (top 30) más frecuentes entre los ítems filtrados. */
   listItemFacets(filter?: ItemFacetFilter): Promise<ItemFacets>;
   getStats(sinceDayStart: Date): Promise<DashboardStats>;

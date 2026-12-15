@@ -846,3 +846,156 @@ describe('Web App · modo cloudflare', () => {
     expect((await app.request('/api/auth/login', json('POST', { token: 'x' }))).status).toBe(404);
   });
 });
+
+describe('Web App · acciones en lote y revisión semanal', () => {
+  type BulkBody = {
+    updated: number;
+    items: Array<Record<string, unknown>>;
+    previous: Array<{ id: string; scope: string; kind: string; status: string; priority: string; project_id: string | null; tags: string[] }>;
+    unchanged: number;
+    notFound: string[];
+  };
+  const bulk = (app: ReturnType<typeof setup>['app'], body: unknown) => app.request('/api/items/bulk', authed(json('PATCH', body)));
+
+  it('PATCH /items/bulk: mueve a proyecto heredando ámbito, fusiona/quita tags y devuelve snapshot previous', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const project = await store.createProject({ scope: 'work', name: 'Proyecto Alfa', slug: 'proyecto-alfa', aliases: [] });
+    const a = await store.insertItem({ scope: 'personal', kind: 'note', status: 'open', title: 'A', tags: ['Viejo', 'compartido'] });
+    const b = await store.insertItem({ scope: 'personal', kind: 'idea', status: 'open', title: 'B', tags: ['otro'] });
+    const missing = '00000000-0000-4000-8000-000000000001';
+
+    const res = await bulk(app, {
+      ids: [a.id, b.id, a.id.toUpperCase(), missing],
+      patch: { project_id: project.id, inherit_project_scope: true, add_tags: ['#Nuevo', 'compartido'], remove_tags: ['VIEJO'] },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as BulkBody;
+    expect(body.updated).toBe(2);
+    expect(body.notFound).toEqual([missing]);
+    const byId = Object.fromEntries(body.items.map((i) => [i.id as string, i]));
+    expect(byId[a.id]).toMatchObject({ project_id: project.id, scope: 'work', tags: ['compartido', 'nuevo'] });
+    expect(byId[b.id]).toMatchObject({ project_id: project.id, scope: 'work', tags: ['otro', 'nuevo', 'compartido'] });
+    expect(body.previous).toEqual(
+      expect.arrayContaining([
+        { id: a.id, scope: 'personal', kind: 'note', status: 'open', priority: 'normal', project_id: null, tags: ['Viejo', 'compartido'] },
+        { id: b.id, scope: 'personal', kind: 'idea', status: 'open', priority: 'normal', project_id: null, tags: ['otro'] },
+      ]),
+    );
+    expect(store.corrections.some((c) => c.item_id === a.id && c.field === 'project_id')).toBe(true);
+
+    // Ámbito explícito gana sobre la herencia.
+    const c = await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'C' });
+    const explicit = (await (await bulk(app, { ids: [c.id], patch: { project_id: project.id, inherit_project_scope: true, scope: 'personal' } })).json()) as BulkBody;
+    expect(explicit.items[0]).toMatchObject({ scope: 'personal', project_id: project.id });
+
+    // Deshacer: restaura el snapshot exacto (tags con mayúsculas incluidas).
+    const undo = await bulk(app, { restore: body.previous });
+    expect(undo.status).toBe(200);
+    expect(((await undo.json()) as BulkBody).updated).toBe(2);
+    expect(await store.getItem(a.id)).toMatchObject({ scope: 'personal', project_id: null, tags: ['Viejo', 'compartido'] });
+    expect(await store.getItem(b.id)).toMatchObject({ scope: 'personal', project_id: null, tags: ['otro'] });
+
+    // Sin cambios efectivos → updated 0 y previous vacío.
+    const noop = (await (await bulk(app, { ids: [a.id], patch: { scope: 'personal' } })).json()) as BulkBody;
+    expect(noop).toMatchObject({ updated: 0, unchanged: 1, previous: [] });
+  });
+
+  it('PATCH /items/bulk: done completa y archived cancela recordatorios; recibos sólo en lotes chicos', async () => {
+    const { app, store, messenger } = setup({ mode: 'token', token: TOKEN });
+    const at = new Date('2026-12-16T12:00:00Z');
+    const mk = async (title: string) => {
+      const item = await store.insertItem({ scope: 'personal', kind: 'task', status: 'open', title, due_at: at, remind_at: at, telegram_chat_id: 42 });
+      await store.scheduleReminder(item.id, at);
+      return item;
+    };
+    const x = await mk('X');
+    const y = await mk('Y');
+    await store.setItemReceipt(x.id, 42, 701);
+    await store.setItemReceipt(y.id, 42, 702);
+
+    let res = await bulk(app, { ids: [x.id], patch: { status: 'done' } });
+    expect(res.status).toBe(200);
+    expect(store.activeReminders(x.id)).toHaveLength(0);
+    expect(store.reminders.some((r) => r.item_id === x.id && r.status === 'done')).toBe(true);
+    res = await bulk(app, { ids: [y.id], patch: { status: 'archived', priority: 'high' } });
+    expect(store.activeReminders(y.id)).toHaveLength(0);
+    expect(store.reminders.some((r) => r.item_id === y.id && r.status === 'cancelled')).toBe(true);
+    expect(messenger.messages.filter((m) => m.edited).map((m) => m.messageId).sort()).toEqual([701, 702]);
+
+    // Deshacer el archivado reprograma el recordatorio.
+    const prev = ((await res.json()) as BulkBody).previous;
+    await bulk(app, { restore: prev });
+    expect(store.activeReminders(y.id)).toHaveLength(1);
+
+    // Lote con más de 5 recibos: no se edita ningún mensaje de Telegram.
+    const many = [];
+    for (let n = 0; n < 6; n++) {
+      const item = await mk(`M${n}`);
+      await store.setItemReceipt(item.id, 42, 800 + n);
+      many.push(item.id);
+    }
+    const before = messenger.messages.length;
+    const big = (await (await bulk(app, { ids: many, patch: { kind: 'reminder' } })).json()) as BulkBody;
+    expect(big.updated).toBe(6);
+    expect(messenger.messages.length).toBe(before);
+  });
+
+  it('PATCH /items/bulk: validaciones (400), proyecto/ítems inexistentes (404) y CSRF (403)', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const item = await store.insertItem({ scope: 'personal', kind: 'task', status: 'open', title: 'X' });
+    const ghost = '00000000-0000-4000-8000-000000000002';
+    expect((await bulk(app, { ids: [], patch: { status: 'done' } })).status).toBe(400);
+    expect((await bulk(app, { ids: [item.id], patch: {} })).status).toBe(400);
+    expect((await bulk(app, { ids: [item.id], patch: { inherit_project_scope: true } })).status).toBe(400);
+    expect((await bulk(app, { ids: [item.id], patch: { title: 'nope' } })).status).toBe(400);
+    expect((await bulk(app, { ids: ['zzz'], patch: { status: 'done' } })).status).toBe(400);
+    expect((await bulk(app, { ids: Array.from({ length: 101 }, () => item.id), patch: { status: 'done' } })).status).toBe(400);
+    expect((await bulk(app, { ids: [item.id], patch: { add_tags: Array.from({ length: 21 }, (_, i) => `t${i}`) } })).status).toBe(400);
+    expect((await bulk(app, { ids: [item.id], patch: { status: 'done' }, extra: 1 })).status).toBe(400);
+    expect((await bulk(app, { restore: [{ id: item.id, scope: 'work' }] })).status).toBe(400);
+    let res = await bulk(app, { ids: [item.id], patch: { project_id: ghost } });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'Proyecto inexistente' });
+    expect((await bulk(app, { restore: [{ id: item.id, scope: 'work', kind: 'task', status: 'open', priority: 'normal', project_id: ghost, tags: [] }] })).status).toBe(404);
+    res = await bulk(app, { ids: [ghost], patch: { status: 'done' } });
+    expect(res.status).toBe(404);
+    res = await app.request('/api/items/bulk', {
+      method: 'PATCH',
+      body: JSON.stringify({ ids: [item.id], patch: { status: 'done' } }),
+      headers: { cookie: COOKIE, 'Content-Type': 'application/json' },
+    });
+    expect(res.status).toBe(403);
+    expect((await app.request('/api/items/bulk', { ...json('PATCH', { ids: [item.id], patch: { status: 'done' } }), headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' } })).status).toBe(401);
+    expect((await store.getItem(item.id))?.status).toBe('open');
+  });
+
+  it('GET /review/weekly y POST /review/weekly/complete', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const project = await store.createProject({ scope: 'work', name: 'Proyecto Alfa', slug: 'proyecto-alfa', aliases: [] });
+    await store.insertItem({ scope: 'work', kind: 'task', status: 'open', title: 'Vencida', project_id: project.id, due_at: new Date('2026-12-14T12:00:00Z') });
+    await store.insertItem({ scope: 'personal', kind: 'note', status: 'open', title: 'Suelta' });
+    await store.insertItem({ scope: 'personal', kind: 'task', status: 'done', title: 'Hecha' });
+
+    let res = await app.request('/api/review/weekly', authed());
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as Record<string, any>;
+    expect(data.period).toMatchObject({ until: NOW.toISOString(), days: 7 });
+    expect(data.lastReviewedAt).toBeNull();
+    expect(data.summary).toMatchObject({ doneThisWeek: 1, overdue: 1, unassigned: 1, totalOpenTasks: 1 });
+    expect(data.overdueItems[0].title).toBe('Vencida');
+    expect(data.projectHealth[0]).toMatchObject({ slug: 'proyecto-alfa', openTasks: 1, inactiveDays: 0 });
+
+    const work = (await (await app.request('/api/review/weekly?scope=work', authed())).json()) as Record<string, any>;
+    expect(work.summary).toMatchObject({ doneThisWeek: 0, unassigned: 0, overdue: 1 });
+    expect((await app.request('/api/review/weekly?scope=otro', authed())).status).toBe(400);
+    expect((await app.request('/api/review/weekly')).status).toBe(401);
+
+    expect((await app.request('/api/review/weekly/complete', { method: 'POST', headers: { cookie: COOKIE } })).status).toBe(403);
+    res = await app.request('/api/review/weekly/complete', authed({ method: 'POST' }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ lastReviewedAt: NOW.toISOString() });
+    expect(await store.getSetting('weekly_review_last_at')).toBe(NOW.toISOString());
+    const after = (await (await app.request('/api/review/weekly', authed())).json()) as Record<string, any>;
+    expect(after.lastReviewedAt).toBe(NOW.toISOString());
+  });
+});

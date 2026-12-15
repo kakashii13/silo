@@ -6,12 +6,25 @@ import { Badge, Empty, ErrorBox, Loading, Pill, SectionHead, Segmented, KIND_ICO
 import { api, qs } from '../lib/api';
 import { useApp } from '../lib/app';
 import { formatWhen } from '../lib/format';
-import { openItem } from '../lib/router';
+import { go, openItem } from '../lib/router';
 import type { AskResult, Item, Kind, SearchResult } from '../lib/types';
 
 type Mode = 'search' | 'ask';
 // Estado que sobrevive al cambiar de vista (no a recargar).
 const mem: { q: string; mode: Mode; kind: Kind | ''; answer: (AskResult & { question: string }) | null } = { q: '', mode: 'search', kind: '', answer: null };
+
+const SEARCH_EVENT = 'silo:search';
+/** Pregunta pendiente (lanzada desde la paleta de comandos) que Buscar ejecuta al montarse. */
+let pendingAsk: string | null = null;
+
+/** Abre #buscar con el texto y el modo dados; en modo "ask" dispara la pregunta (RAG) directamente. */
+export function requestSearch(q: string, mode: Mode): void {
+  mem.q = q;
+  mem.mode = mode;
+  if (mode === 'ask') pendingAsk = q;
+  window.dispatchEvent(new CustomEvent(SEARCH_EVENT));
+  go('#buscar');
+}
 
 const KIND_FILTERS: Array<[Kind | '', string]> = [
   ['', 'Todos'],
@@ -69,8 +82,8 @@ export function Buscar() {
     return () => window.clearTimeout(t);
   }, [q, mode, kind, scopeParam, version]);
 
-  const ask = async () => {
-    const question = q.trim();
+  const ask = async (text?: string) => {
+    const question = (text ?? q).trim();
     if (!question || asking) return;
     setAsking(true);
     setAskError(null);
@@ -83,6 +96,24 @@ export function Buscar() {
       setAsking(false);
     }
   };
+
+  // Pedidos desde la paleta: sincroniza texto/modo y ejecuta la pregunta pendiente.
+  const askRef = useRef(ask);
+  askRef.current = ask;
+  useEffect(() => {
+    const sync = () => {
+      setQState(mem.q);
+      setModeState(mem.mode);
+      if (pendingAsk) {
+        const question = pendingAsk;
+        pendingAsk = null;
+        void askRef.current(question);
+      }
+    };
+    sync();
+    window.addEventListener(SEARCH_EVENT, sync);
+    return () => window.removeEventListener(SEARCH_EVENT, sync);
+  }, []);
 
   const items = results ? (scope === 'all' ? results.data.items : results.data.items.filter((i) => i.scope === scope)) : [];
 

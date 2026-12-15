@@ -17,6 +17,7 @@ Si mandás varias cosas seguidas, las junto en una sola captura.
 /hoy — vencidos y de hoy
 /pendientes [trabajo|personal] — tareas abiertas
 /revisar — capturas para confirmar
+/semanal [trabajo|personal] — revisión de la semana
 /buscar &lt;texto&gt; — búsqueda híbrida
 /preguntar &lt;pregunta&gt; — o empezá el mensaje con ¿ o ?
 /proyectos — lista de proyectos
@@ -27,6 +28,7 @@ export const BOT_COMMANDS = [
   { command: 'hoy', description: 'Vencidos y de hoy' },
   { command: 'pendientes', description: 'Tareas abiertas [trabajo|personal]' },
   { command: 'revisar', description: 'Capturas para confirmar' },
+  { command: 'semanal', description: 'Revisión semanal [trabajo|personal]' },
   { command: 'buscar', description: 'Buscar en tu segundo cerebro' },
   { command: 'preguntar', description: 'Preguntarle a tus notas' },
   { command: 'proyectos', description: 'Listar proyectos' },

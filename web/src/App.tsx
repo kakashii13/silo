@@ -4,6 +4,8 @@ import {
   BellOff,
   BookOpen,
   Briefcase,
+  CalendarCheck,
+  Command,
   FolderMinus,
   Home,
   Inbox,
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { CaptureModal } from './components/CaptureModal';
+import { CommandPalette } from './components/CommandPalette';
 import { CreateItemModal } from './components/CreateItemModal';
 import { ProjectsManager } from './components/ProjectsManager';
 import { useToast } from './components/Toast';
@@ -42,11 +45,12 @@ import { Mapa } from './views/Mapa';
 import { Tareas } from './views/Pendientes';
 import { Proyecto } from './views/Proyecto';
 import { Revisar } from './views/Revisar';
+import { Semanal } from './views/Semanal';
 
 // La página de ítem (Markdown/GFM) se carga aparte para mantener liviano el bundle inicial.
 const ItemPage = lazy(() => import('./views/ItemPage').then((m) => ({ default: m.ItemPage })));
 
-// Mismo orden que VIEW_KEYS: los atajos 1–6 siguen este listado.
+// Mismo orden que VIEW_KEYS: los atajos 1–7 siguen este listado.
 const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon }> = [
   { key: 'hoy', label: 'Hoy', icon: Sun },
   { key: 'tareas', label: 'Tareas', icon: ListTodo },
@@ -54,9 +58,20 @@ const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon }> = [
   { key: 'buscar', label: 'Buscar', icon: Search },
   { key: 'revisar', label: 'Revisar', icon: Inbox },
   { key: 'mapa', label: 'Mapa', icon: Network },
+  { key: 'semanal', label: 'Semanal', icon: CalendarCheck },
 ];
 const MOBILE_NAV: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'buscar', 'mapa'];
-const TITLES: Record<ViewKey, string> = { hoy: 'Hoy', tareas: 'Tareas', biblioteca: 'Biblioteca', buscar: 'Buscar', revisar: 'Revisar', mapa: 'Mapa' };
+const TITLES: Record<ViewKey, string> = {
+  hoy: 'Hoy',
+  tareas: 'Tareas',
+  biblioteca: 'Biblioteca',
+  buscar: 'Buscar',
+  revisar: 'Revisar',
+  mapa: 'Mapa',
+  semanal: 'Revisión semanal',
+};
+/** "⌘K" en Apple, "Ctrl K" en el resto. */
+const PALETTE_HINT = /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
 // ---------------------------------------------------------------------------
 // Tema: oscuro (default) / claro / automático
@@ -75,7 +90,7 @@ function readTheme(): Theme {
   return v === 'light' || v === 'auto' ? v : 'dark';
 }
 
-function useTheme(): [Theme, () => void] {
+function useTheme(): [Theme, () => void, (t: Theme) => void] {
   const [theme, setTheme] = useState<Theme>(readTheme);
   useEffect(() => {
     const mq = matchMedia('(prefers-color-scheme: light)');
@@ -95,7 +110,11 @@ function useTheme(): [Theme, () => void] {
       return next;
     });
   }, []);
-  return [theme, cycle];
+  const set = useCallback((next: Theme) => {
+    storage.set('silo.theme', next);
+    setTheme(next);
+  }, []);
+  return [theme, cycle, set];
 }
 
 // ---------------------------------------------------------------------------
@@ -106,7 +125,7 @@ export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [message, setMessage] = useState<string | undefined>();
   const [checked, setChecked] = useState(false);
-  const [theme, cycleTheme] = useTheme();
+  const [theme, cycleTheme, setTheme] = useTheme();
 
   const boot = useCallback(async () => {
     try {
@@ -141,7 +160,7 @@ export function App() {
   if (!auth?.authenticated) return <Login auth={auth} message={message} onLoggedIn={() => void boot()} />;
   return (
     <AppProvider auth={auth} onLogout={() => setAuth({ ...auth, authenticated: false })}>
-      <Shell theme={theme} cycleTheme={cycleTheme} />
+      <Shell theme={theme} cycleTheme={cycleTheme} setTheme={setTheme} />
     </AppProvider>
   );
 }
@@ -154,10 +173,10 @@ function isTyping(t: EventTarget | null): boolean {
 
 type Props = { theme: Theme; cycleTheme: () => void };
 
-function Shell({ theme, cycleTheme }: Props) {
+function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) => void }) {
   const route = useRoute();
   const app = useApp();
-  const { captureOpen, setCaptureOpen, openCreateModal, projects, projectsManagerOpen, setProjectsManagerOpen } = app;
+  const { captureOpen, setCaptureOpen, openCreateModal, projects, projectsManagerOpen, setProjectsManagerOpen, paletteOpen, setPaletteOpen } = app;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const activeView: ViewKey | null = route.name === 'item' || route.name === 'proyecto' ? null : route.name;
   const activeSlug = route.name === 'proyecto' ? route.slug : null;
@@ -179,7 +198,21 @@ function Shell({ theme, cycleTheme }: Props) {
     setDrawerOpen(false);
   }, [routeKey, route.name]);
 
-  // Atajos globales: 1–6 vistas, N captura (IA), C creación directa, / buscar, Esc cierra / desenfoca.
+  // Ctrl/⌘ + K abre/cierra la paleta desde cualquier lado (incluso escribiendo en un input).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        e.stopPropagation();
+        setDrawerOpen(false);
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [setPaletteOpen]);
+
+  // Atajos globales: 1–7 vistas, N captura (IA), C creación directa, / buscar, Esc cierra / desenfoca.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -188,7 +221,7 @@ function Shell({ theme, cycleTheme }: Props) {
       }
       if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || captureOpen) return;
       if (document.querySelector('[data-modal-open]')) return;
-      if (/^[1-6]$/.test(e.key)) {
+      if (/^[1-7]$/.test(e.key)) {
         e.preventDefault();
         go(`#${VIEW_KEYS[Number(e.key) - 1]}`);
       } else if (e.key === 'n' || e.key === 'N') {
@@ -207,7 +240,8 @@ function Shell({ theme, cycleTheme }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [captureOpen, setCaptureOpen, openCreateModal]);
 
-  const wide = route.name === 'mapa' ? 'max-w-[1400px]' : route.name === 'biblioteca' || route.name === 'proyecto' ? 'max-w-5xl' : 'max-w-3xl';
+  const wide =
+    route.name === 'mapa' ? 'max-w-[1400px]' : route.name === 'biblioteca' || route.name === 'proyecto' || route.name === 'semanal' ? 'max-w-5xl' : 'max-w-3xl';
 
   return (
     <div className="min-h-dvh md:pl-60">
@@ -235,6 +269,7 @@ function Shell({ theme, cycleTheme }: Props) {
               {route.name === 'revisar' ? <Revisar /> : null}
               {route.name === 'mapa' ? <Mapa /> : null}
               {route.name === 'proyecto' ? <Proyecto slug={route.slug} /> : null}
+              {route.name === 'semanal' ? <Semanal /> : null}
             </main>
           </>
         )}
@@ -258,6 +293,7 @@ function Shell({ theme, cycleTheme }: Props) {
       <CaptureModal />
       <CreateItemModal />
       {projectsManagerOpen ? <ProjectsManager onClose={() => setProjectsManagerOpen(false)} onArchived={() => undefined} /> : null}
+      {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} setTheme={setTheme} /> : null}
     </div>
   );
 }
@@ -265,7 +301,7 @@ function Shell({ theme, cycleTheme }: Props) {
 /** Contenido del sidebar: vistas, acciones rápidas, proyectos con contadores y pie. */
 function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate }: { activeView: ViewKey | null; activeSlug: string | null; onNavigate?: () => void } & Props) {
   const app = useApp();
-  const { scope, projects, unassignedCounts, setCaptureOpen, openCreateModal, setProjectsManagerOpen } = app;
+  const { scope, projects, unassignedCounts, setCaptureOpen, openCreateModal, setProjectsManagerOpen, setPaletteOpen } = app;
   const ThemeIcon = THEME_META[theme].icon;
   const visible = projects.filter((p) => scope === 'all' || p.scope === scope);
   const groups: Array<{ key: string; title: string | null; list: Project[] }> =
@@ -283,6 +319,16 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
         <img src="/icon.svg" alt="" width={28} height={28} className="rounded-lg" />
         <span className="text-[1.05rem] font-semibold tracking-tight">Silo</span>
       </div>
+      <button
+        type="button"
+        onClick={after(() => setPaletteOpen(true))}
+        data-testid="sidebar-palette"
+        className="mb-3 flex h-9 items-center gap-2 rounded-lg border border-line bg-surface-2/60 px-2.5 text-left text-[0.85rem] text-fg-3 transition-colors hover:border-line-strong hover:text-fg-2"
+      >
+        <Search className="size-4 shrink-0" aria-hidden />
+        <span className="flex-1">Buscar…</span>
+        <kbd>{PALETTE_HINT}</kbd>
+      </button>
       <nav className="flex flex-col gap-0.5" aria-label="Vistas">
         {NAV.map((n, i) => (
           <a
@@ -421,7 +467,7 @@ function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: V
 }
 
 function TopBar({ title, onMenu }: { title: string; onMenu: () => void }) {
-  const { scope, setScope, setCaptureOpen, reviewCount } = useApp();
+  const { scope, setScope, setCaptureOpen, reviewCount, setPaletteOpen } = useApp();
   return (
     <header className="sticky top-0 z-30 border-b border-line/70 bg-canvas/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-2 px-4 md:px-8">
@@ -441,6 +487,7 @@ function TopBar({ title, onMenu }: { title: string; onMenu: () => void }) {
             { value: 'personal', label: <><Home className="size-3.5" aria-hidden /><span className="hidden sm:inline">Personal</span></>, title: 'Personal' },
           ]}
         />
+        <IconButton icon={Command} label={`Comandos (${PALETTE_HINT})`} onClick={() => setPaletteOpen(true)} data-testid="topbar-palette" />
         <SilenceMenu />
         <IconButton icon={Plus} label="Capturar (N)" onClick={() => setCaptureOpen(true)} className="bg-accent text-accent-fg hover:bg-accent-strong hover:text-accent-fg md:hidden" />
       </div>

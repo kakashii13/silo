@@ -1,5 +1,6 @@
 import { PgBoss, type Job } from 'pg-boss';
 import type { Logger } from 'pino';
+import { weeklyCronOrNull } from '../reminders/weekly.js';
 
 export const QUEUES = {
   processCapture: 'process-capture',
@@ -7,6 +8,7 @@ export const QUEUES = {
   morningBriefing: 'morning-briefing',
   eveningReview: 'evening-review',
   backup: 'daily-backup',
+  weeklyReview: 'weekly-review',
 } as const;
 
 /** 1 intento + 2 reintentos = 3 intentos en total. */
@@ -22,6 +24,7 @@ export interface QueueHandlers {
   morningBriefing: () => Promise<void>;
   eveningReview: () => Promise<void>;
   backup: () => Promise<void>;
+  weeklyReview: () => Promise<void>;
 }
 
 export interface QueueOptions {
@@ -30,6 +33,8 @@ export interface QueueOptions {
   morningCron: string;
   eveningCron: string;
   backupCron: string;
+  /** Cron de la revisión semanal; null/'' u 'off' la desprograma. */
+  weeklyCron?: string | null;
 }
 
 export interface Queue {
@@ -61,7 +66,7 @@ export async function startQueue(opts: QueueOptions, handlers: QueueHandlers, lo
     expireInSeconds: 600,
   });
   // Los cron se consideran "best effort": si fallan, el próximo tick vuelve a intentar.
-  for (const name of [QUEUES.dispatchReminders, QUEUES.morningBriefing, QUEUES.eveningReview, QUEUES.backup]) {
+  for (const name of [QUEUES.dispatchReminders, QUEUES.morningBriefing, QUEUES.eveningReview, QUEUES.backup, QUEUES.weeklyReview]) {
     await ensure(name, { retryLimit: 1, retryDelay: 30, expireInSeconds: 300, deleteAfterSeconds: 86_400 });
   }
 
@@ -69,6 +74,13 @@ export async function startQueue(opts: QueueOptions, handlers: QueueHandlers, lo
   await boss.schedule(QUEUES.morningBriefing, opts.morningCron, null, { tz: opts.timezone });
   await boss.schedule(QUEUES.eveningReview, opts.eveningCron, null, { tz: opts.timezone });
   await boss.schedule(QUEUES.backup, opts.backupCron, null, { tz: opts.timezone });
+  const weeklyCron = weeklyCronOrNull(opts.weeklyCron);
+  if (weeklyCron) {
+    await boss.schedule(QUEUES.weeklyReview, weeklyCron, null, { tz: opts.timezone });
+  } else {
+    await boss.unschedule(QUEUES.weeklyReview).catch((err: unknown) => logger.warn({ err }, 'No se pudo desprogramar la revisión semanal'));
+    logger.info('Revisión semanal por cron desactivada (WEEKLY_REVIEW_CRON=off)');
+  }
 
   await boss.work<ProcessCaptureJob>(QUEUES.processCapture, { batchSize: 1, pollingIntervalSeconds: 2 }, async (jobs: Job<ProcessCaptureJob>[]) => {
     for (const job of jobs) {
@@ -87,6 +99,7 @@ export async function startQueue(opts: QueueOptions, handlers: QueueHandlers, lo
   await simple(QUEUES.morningBriefing, handlers.morningBriefing);
   await simple(QUEUES.eveningReview, handlers.eveningReview);
   await simple(QUEUES.backup, handlers.backup);
+  await simple(QUEUES.weeklyReview, handlers.weeklyReview);
 
   logger.info('Cola pg-boss iniciada');
 

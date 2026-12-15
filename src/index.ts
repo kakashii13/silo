@@ -15,7 +15,7 @@ import { createLogger } from './logger.js';
 import { createFallbackItem, notifyCaptureRetry, processCapture, type PipelineDeps } from './pipeline/process-capture.js';
 import { CAPTURE_RETRY_LIMIT, startQueue } from './queue/boss.js';
 import { dispatchReminders } from './reminders/dispatcher.js';
-import { eveningReview, morningBriefing, runBackup } from './reminders/rituals.js';
+import { eveningReview, morningBriefing, runBackup, weeklyReview } from './reminders/rituals.js';
 
 const VERSION = '0.1.0';
 
@@ -72,6 +72,7 @@ async function main(): Promise<void> {
       morningCron: config.MORNING_BRIEFING_CRON,
       eveningCron: config.EVENING_REVIEW_CRON,
       backupCron: config.BACKUP_CRON,
+      weeklyCron: config.WEEKLY_REVIEW_CRON,
     },
     {
       processCapture: async ({ captureId }, meta) => {
@@ -99,6 +100,9 @@ async function main(): Promise<void> {
       },
       eveningReview: async () => {
         await eveningReview(ritualDeps);
+      },
+      weeklyReview: async () => {
+        await weeklyReview(ritualDeps);
       },
       backup: async () => {
         await runBackup({ store, logger, dataDir: config.DATA_DIR, timezone: config.TIMEZONE, retentionDays: config.BACKUP_RETENTION_DAYS, now });

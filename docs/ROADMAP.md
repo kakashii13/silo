@@ -70,11 +70,11 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
 - [x] Vista **Biblioteca** (`#biblioteca`) para Notas, Docs e Ideas con filtros, nube de etiquetas, orden, lista/grilla y "Cargar más".
 - [x] Vista **Tareas** rediseñada (`#tareas`, alias `#pendientes`): agrupaciones por fecha, proyecto, prioridad y estado, filtros combinables y posponer discreto.
 
-### Etapa 3 — Productividad y orden
+### Etapa 3 — Productividad y orden ✅
 
-- [ ] Paleta de comandos (`Ctrl/⌘ + K`) para navegar, buscar y ejecutar acciones.
-- [ ] Acciones en lote (`PATCH /api/items/bulk`): mover de proyecto, cambiar ámbito/tipo, archivar.
-- [ ] **Revisión semanal** guiada en la web y resumen semanal por Telegram.
+- [x] Paleta de comandos (`Ctrl/⌘ + K`) para navegar (vistas y proyectos), saltar a ítems (búsqueda por título/resumen en Postgres, sin gastar IA) y ejecutar acciones (capturar, crear, silenciar, tema, ámbito, preguntar con RAG o búsqueda híbrida), 100 % por teclado.
+- [x] Acciones en lote (`PATCH /api/items/bulk`): mover de proyecto (heredando el ámbito), cambiar ámbito/tipo/prioridad, agregar o quitar etiquetas, marcar hecho y archivar, con snapshot para **Deshacer**. Modo selección en Tareas, Biblioteca, hub de proyecto y Revisión semanal.
+- [x] **Revisión semanal** guiada en la web (`#semanal`: KPIs, vencidas, para revisar, estancadas, sin proyecto, salud de proyectos y logros, accionables en el lugar; "Completar revisión") y resumen semanal por Telegram (`/semanal` y cron `WEEKLY_REVIEW_CRON`, domingos 18:00 por defecto).
 
 ### Etapa 4 — Pulido
 

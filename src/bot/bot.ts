@@ -9,6 +9,7 @@ import type { Messenger } from '../messenger.js';
 import { applyReplyEdit, handleCallbackAction, type CorrectionDeps } from '../pipeline/corrections.js';
 import { MUTED_UNTIL_KEY } from '../reminders/dispatcher.js';
 import { buildAgendaText } from '../reminders/rituals.js';
+import { buildWeeklyReview, formatWeeklyReviewTelegram } from '../reminders/weekly.js';
 import { hybridSearch } from '../search/hybrid.js';
 import { endOfDay, formatShort } from '../time.js';
 import { BOT_COMMANDS, HELP_TEXT, parseProjectCommand, parseScopeArg, parseSilenceArg } from './commands.js';
@@ -98,6 +99,13 @@ export function setupBot(bot: Bot, s: BotServices): void {
       const opts = receiptOpts();
       await s.messenger.send(ctx.chat.id, receiptText(item, opts), receiptKeyboard(item, opts));
     }
+  });
+
+  bot.command('semanal', async (ctx) => {
+    const scope = parseScopeArg(ctx.match) ?? undefined;
+    const now = s.now();
+    const data = await buildWeeklyReview(store, { now, timezone: config.TIMEZONE, ...(scope ? { scope } : {}) });
+    await ctx.reply(formatWeeklyReviewTelegram(data, config.TIMEZONE, now), HTML);
   });
 
   bot.command('buscar', async (ctx) => {
