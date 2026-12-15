@@ -163,6 +163,30 @@ export type SearchHit = {
   score: number;
 };
 
+export type NewItemChunk = {
+  attachment_id?: string | null;
+  chunk_index: number;
+  source_label?: string | null;
+  content: string;
+  embedding?: number[] | null;
+};
+
+export type ItemChunk = {
+  id: string;
+  item_id: string;
+  attachment_id: string | null;
+  chunk_index: number;
+  source_label: string | null;
+  content: string;
+  created_at: Date;
+};
+
+export type ChunkSearchHit = {
+  chunk_id: string;
+  item_id: string;
+  score: number;
+};
+
 export type NewCapture = {
   source: string;
   external_message_ids: string[];
@@ -230,6 +254,15 @@ export interface Store {
   fullTextSearch(query: string, limit: number): Promise<SearchHit[]>;
   vectorSearch(embedding: number[], limit: number): Promise<SearchHit[]>;
   fallbackSearch(query: string, limit: number): Promise<SearchHit[]>;
+
+  // Chunks (RAG profundo sobre PDFs, links y notas largas)
+  /** Reemplaza atómicamente todos los chunks del ítem. */
+  replaceItemChunks(itemId: string, chunks: NewItemChunk[]): Promise<void>;
+  fullTextSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]>;
+  vectorSearchChunks(embedding: number[], limit: number): Promise<ChunkSearchHit[]>;
+  fallbackSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]>;
+  /** Devuelve los chunks en el mismo orden que `ids` (omitiendo inexistentes). */
+  getChunksByIds(ids: string[]): Promise<ItemChunk[]>;
 
   // Recordatorios
   scheduleReminder(itemId: string, triggerAt: Date, status?: ReminderStatus): Promise<Reminder>;

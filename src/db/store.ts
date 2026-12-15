@@ -1,16 +1,19 @@
 import type {
   Attachment,
   CaptureStatus,
+  ChunkSearchHit,
   Correction,
   DashboardStats,
   DueReminder,
   Item,
+  ItemChunk,
   ItemListFilter,
   ItemPatch,
   NewAttachment,
   NewCapture,
   NewCorrection,
   NewItem,
+  NewItemChunk,
   Project,
   RawCapture,
   Reminder,
@@ -360,6 +363,77 @@ export class PgStore implements Store {
       [query, limit],
     );
     return rows.map((r, i) => ({ id: r.id, score: 1 / (i + 1) }));
+  }
+
+  // ---------------------------------------------------------------- Chunks
+  async replaceItemChunks(itemId: string, chunks: NewItemChunk[]): Promise<void> {
+    await withTransaction(this.pool, async (client) => {
+      await client.query('DELETE FROM item_chunks WHERE item_id = $1', [itemId]);
+      for (const ch of chunks) {
+        await client.query(
+          `INSERT INTO item_chunks (item_id, attachment_id, chunk_index, source_label, content, embedding)
+           VALUES ($1, $2, $3, $4, $5, $6::vector)`,
+          [
+            itemId,
+            ch.attachment_id ?? null,
+            ch.chunk_index,
+            ch.source_label ?? null,
+            ch.content,
+            ch.embedding?.length ? toVectorLiteral(ch.embedding) : null,
+          ],
+        );
+      }
+    });
+  }
+
+  async fullTextSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]> {
+    const { rows } = await this.pool.query<{ chunk_id: string; item_id: string; score: number }>(
+      `SELECT c.id AS chunk_id, c.item_id, ts_rank_cd(c.search_tsv, q) AS score
+         FROM item_chunks c
+         JOIN items i ON i.id = c.item_id, websearch_to_tsquery('spanish', $1) q
+        WHERE i.status <> 'archived' AND c.search_tsv @@ q
+        ORDER BY score DESC, c.chunk_index ASC
+        LIMIT $2`,
+      [query, limit],
+    );
+    return rows.map((r) => ({ chunk_id: r.chunk_id, item_id: r.item_id, score: Number(r.score) }));
+  }
+
+  async vectorSearchChunks(embedding: number[], limit: number): Promise<ChunkSearchHit[]> {
+    const { rows } = await this.pool.query<{ chunk_id: string; item_id: string; score: number }>(
+      `SELECT c.id AS chunk_id, c.item_id, 1 - (c.embedding <=> $1::vector) AS score
+         FROM item_chunks c
+         JOIN items i ON i.id = c.item_id
+        WHERE i.status <> 'archived' AND c.embedding IS NOT NULL
+        ORDER BY c.embedding <=> $1::vector
+        LIMIT $2`,
+      [toVectorLiteral(embedding), limit],
+    );
+    return rows.map((r) => ({ chunk_id: r.chunk_id, item_id: r.item_id, score: Number(r.score) }));
+  }
+
+  async fallbackSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]> {
+    const { rows } = await this.pool.query<{ chunk_id: string; item_id: string }>(
+      `SELECT c.id AS chunk_id, c.item_id
+         FROM item_chunks c
+         JOIN items i ON i.id = c.item_id
+        WHERE i.status <> 'archived' AND c.content ILIKE '%' || $1 || '%'
+        ORDER BY i.created_at DESC, c.chunk_index ASC
+        LIMIT $2`,
+      [query, limit],
+    );
+    return rows.map((r, idx) => ({ chunk_id: r.chunk_id, item_id: r.item_id, score: 1 / (idx + 1) }));
+  }
+
+  async getChunksByIds(ids: string[]): Promise<ItemChunk[]> {
+    if (ids.length === 0) return [];
+    const { rows } = await this.pool.query<ItemChunk>(
+      `SELECT id, item_id, attachment_id, chunk_index, source_label, content, created_at
+         FROM item_chunks WHERE id = ANY($1::uuid[])`,
+      [ids],
+    );
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids.map((id) => byId.get(id)).filter((r): r is ItemChunk => Boolean(r));
   }
 
   // ---------------------------------------------------------------- Recordatorios

@@ -1,6 +1,6 @@
 // Service Worker de Silo: network-first para el shell, con fallback offline.
 // Nunca intercepta /api/*, /telegram/* ni /health.
-const CACHE = 'silo-shell-v1';
+const CACHE = 'silo-shell-v2';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

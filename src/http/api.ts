@@ -23,6 +23,7 @@ import {
 import { extractUrls, parseShortcuts } from '../ingest/shortcuts.js';
 import type { Messenger } from '../messenger.js';
 import { applyItemChange, refreshReceipt, type CorrectionDeps } from '../pipeline/corrections.js';
+import { indexItemChunks } from '../pipeline/process-capture.js';
 import { getMutedUntil, MUTED_UNTIL_KEY } from '../reminders/dispatcher.js';
 import { hybridSearch } from '../search/hybrid.js';
 import { endOfDay, parseLocalDateTime, QUICK_DATE_OPTIONS, resolveQuickDate, startOfDay, type QuickDateOption } from '../time.js';
@@ -290,6 +291,17 @@ export function createApiApp(s: WebServices): Hono<Env> {
         s.logger.warn({ err, itemId: id }, 'No se pudo refrescar el recibo desde la web');
       }
     }
+    if (result.changed.includes('body_md')) {
+      try {
+        const [priv, attachments] = await Promise.all([
+          s.store.privateItemIds([result.item.id]),
+          s.store.listAttachmentsByItem(result.item.id),
+        ]);
+        await indexItemChunks(s, result.item, attachments, priv.has(result.item.id));
+      } catch (err) {
+        s.logger.warn({ err, itemId: id }, 'No se pudieron reindexar los chunks tras editar la nota');
+      }
+    }
     return c.json({ item: result.item, changed: result.changed, gcalUrl: gcal(result.item) });
   });
 
@@ -332,7 +344,7 @@ export function createApiApp(s: WebServices): Hono<Env> {
     const limit = Number.isFinite(limitRaw) ? Math.min(50, Math.max(1, Math.trunc(limitRaw))) : 15;
     if (!q) return c.json({ items: [], mode: 'empty' });
     const res = await hybridSearch({ store: s.store, embedder: s.ai, logger: s.logger }, q, limit);
-    return c.json({ items: res.items, mode: res.mode });
+    return c.json({ items: res.items, mode: res.mode, excerpts: res.excerpts ?? {} });
   });
 
   api.post('/ask', async (c) => {
@@ -345,7 +357,11 @@ export function createApiApp(s: WebServices): Hono<Env> {
       const privateIds = await s.store.privateItemIds(items.map((i) => i.id));
       items = items.filter((i) => !privateIds.has(i.id));
     }
-    const contexts = items.slice(0, 6).map((item, idx) => ({ n: idx + 1, item }));
+    const contexts = items.slice(0, 6).map((item, idx) => ({
+      n: idx + 1,
+      item,
+      ...(res.excerpts?.[item.id]?.length ? { excerpts: res.excerpts[item.id] } : {}),
+    }));
     if (!contexts.length) return c.json({ answer: 'No encontré notas relacionadas.', sources: [] });
     const { system, user } = buildAnswerPrompt(question, contexts, s.now(), tz);
     let answer: string;

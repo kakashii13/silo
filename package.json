@@ -16,7 +16,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
-    "migrate:prod": "node --env-file-if-exists=.env dist/db/migrate-cli.js"
+    "migrate:prod": "node --env-file-if-exists=.env dist/db/migrate-cli.js",
+    "reindex": "tsx --env-file-if-exists=.env src/db/reindex-cli.ts",
+    "reindex:prod": "node --env-file-if-exists=.env dist/db/reindex-cli.js"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.139",

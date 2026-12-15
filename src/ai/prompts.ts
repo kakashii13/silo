@@ -145,7 +145,12 @@ export function buildEditPrompt(input: EditPromptInput): { system: string; user:
 export interface AnswerContext {
   n: number;
   item: Item;
+  /** Pasajes exactos (chunks) de PDFs/links/notas largas que matchearon la pregunta. */
+  excerpts?: string[];
 }
+
+/** Tope de caracteres de fragmentos por fuente en el prompt de respuesta. */
+const MAX_EXCERPT_CHARS_PER_SOURCE = 2800;
 
 export function buildAnswerPrompt(question: string, contexts: AnswerContext[], now: Date, timezone: string): { system: string; user: string } {
   const system = [
@@ -155,9 +160,14 @@ export function buildAnswerPrompt(question: string, contexts: AnswerContext[], n
     `Fecha actual: ${describeNow(now, timezone)}.`,
   ].join('\n');
   const ctx = contexts
-    .map(({ n, item }) => {
+    .map(({ n, item, excerpts }) => {
       const date = item.due_at ? ` · fecha ${nowIn(timezone, item.due_at).toFormat('yyyy-LL-dd HH:mm')}` : '';
-      return `[${n}] ${item.title} (${KIND_ES[item.kind] ?? item.kind}, ${item.scope === 'work' ? 'trabajo' : 'personal'}, ${item.status}${date})\n${truncate(item.summary ?? '', 400)}\n${truncate(item.body_md ?? '', 1200)}`;
+      const head = `[${n}] ${item.title} (${KIND_ES[item.kind] ?? item.kind}, ${item.scope === 'work' ? 'trabajo' : 'personal'}, ${item.status}${date})\n${truncate(item.summary ?? '', 400)}`;
+      const passages = (excerpts ?? []).map((e) => e.trim()).filter(Boolean);
+      if (passages.length > 0) {
+        return `${head}\nFragmentos relevantes:\n${truncate(passages.join('\n---\n'), MAX_EXCERPT_CHARS_PER_SOURCE)}`;
+      }
+      return `${head}\n${truncate(item.body_md ?? '', 1200)}`;
     })
     .join('\n\n');
   return { system, user: `Notas:\n${ctx || '(no hay notas relevantes)'}\n\nPregunta: ${question}` };

@@ -1,7 +1,7 @@
 import { extractText, getDocumentProxy } from 'unpdf';
 
-const MAX_PAGES = 50;
-const MAX_CHARS = 60_000;
+const MAX_PAGES = 100;
+const MAX_CHARS = 120_000;
 
 /** Extrae texto de un PDF con unpdf (PDF.js puro JS, sin binarios nativos). */
 export async function extractPdfText(data: Uint8Array): Promise<string> {

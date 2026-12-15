@@ -121,7 +121,11 @@ export function setupBot(bot: Bot, s: BotServices): void {
         const privateIds = await store.privateItemIds(items.map((i) => i.id));
         items = items.filter((i) => !privateIds.has(i.id));
       }
-      const contexts = items.slice(0, 6).map((item, idx) => ({ n: idx + 1, item }));
+      const contexts = items.slice(0, 6).map((item, idx) => ({
+      n: idx + 1,
+      item,
+      ...(res.excerpts?.[item.id]?.length ? { excerpts: res.excerpts[item.id] } : {}),
+    }));
       if (!contexts.length) {
         await s.messenger.edit(status.chat.id, status.message_id, '🤷 No encontré notas relacionadas.');
         return;

@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { isTransientAiError, withModelFallback, type NamedModel } from '../src/ai/service.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createAiService, isTransientAiError, withModelFallback, type NamedModel } from '../src/ai/service.js';
 import { loadConfig } from '../src/config.js';
 import { silentLogger } from '../src/logger.js';
 
@@ -131,5 +131,45 @@ describe('loadConfig: fallback y timeout de IA', () => {
 
   it('LLM_TIMEOUT_MS custom', () => {
     expect(loadConfig({ ...base, LLM_TIMEOUT_MS: '45000' }).LLM_TIMEOUT_MS).toBe(45_000);
+  });
+});
+
+describe('createAiService.embedMany', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const cfg = () =>
+    loadConfig({
+      TELEGRAM_BOT_TOKEN: '123456:abcdefghij',
+      ALLOWED_TELEGRAM_USER_ID: '42',
+      DATABASE_URL: 'postgres://x@localhost/db',
+      LLM_PROVIDER: 'ollama',
+      OLLAMA_BASE_URL: 'http://ollama.test/v1',
+      OLLAMA_EMBEDDING_MODEL: 'embed-test',
+    });
+
+  it('procesa en lotes de 16 y devuelve null sólo para el lote que falla', async () => {
+    const batchSizes: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: { body?: unknown }) => {
+        const body = JSON.parse(String(init?.body)) as { input: string[] };
+        batchSizes.push(body.input.length);
+        if (batchSizes.length === 2) return new Response(JSON.stringify({ error: { message: 'bad request' } }), { status: 400 });
+        const dims = batchSizes.length === 3 ? 10 : 768; // tercer lote: dimensión inválida
+        return new Response(
+          JSON.stringify({ data: body.input.map((_, i) => ({ index: i, embedding: new Array(dims).fill(0.1) })), usage: { prompt_tokens: 1 } }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }),
+    );
+    const ai = createAiService(cfg(), silentLogger);
+    const texts = Array.from({ length: 40 }, (_, i) => `chunk ${i}`);
+    const out = await ai.embedMany!(texts, 'document');
+    expect(batchSizes).toEqual([16, 16, 8]);
+    expect(out).toHaveLength(40);
+    expect(out.slice(0, 16).every((v) => v?.length === 768)).toBe(true);
+    expect(out.slice(16).every((v) => v === null)).toBe(true);
   });
 });

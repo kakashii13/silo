@@ -314,7 +314,7 @@ async function snooze(item, option, label) {
   }
 }
 
-function itemCard(item, { snoozeButtons = true, showScope = true } = {}) {
+function itemCard(item, { snoozeButtons = true, showScope = true, excerpt = null } = {}) {
   const card = h('article', { class: `card${item.priority === 'high' ? ' prio-high' : ''}${item.status === 'done' ? ' is-done' : ''}`, dataset: { id: item.id } });
   const actionable = item.status === 'open' || item.status === 'needs_review';
   const check = h('button', {
@@ -341,6 +341,7 @@ function itemCard(item, { snoozeButtons = true, showScope = true } = {}) {
     'div',
     { class: 'card-main', role: 'button', tabindex: '0', onclick: () => openDrawer(item.id), onkeydown: (e) => e.key === 'Enter' && openDrawer(item.id) },
     h('div', { class: 'card-title', text: item.title }),
+    excerpt ? h('div', { class: 'card-excerpt', title: 'Fragmento donde matcheó la búsqueda', text: `📄 “${snippet(excerpt)}”` }) : null,
     item.summary && item.summary.trim() !== item.title.trim() ? h('div', { class: 'card-summary', text: item.summary }) : null,
     itemMeta(item, { showScope }),
     snoozeButtons && actionable && (item.kind === 'task' || item.kind === 'reminder' || itemDate(item))
@@ -363,6 +364,12 @@ function itemCard(item, { snoozeButtons = true, showScope = true } = {}) {
   );
   card.append(check, main);
   return card;
+}
+
+/** Fragmento de chunk (texto plano, se inserta con textContent) acotado a ~1–2 líneas. */
+function snippet(text, max = 200) {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }
 
 function emptyState(emoji, text) {
@@ -601,7 +608,9 @@ async function runSearch(results) {
         h('span', { class: 'count', text: String(items.length) }),
         h('span', { class: `mode-badge ${data.mode === 'hybrid' ? 'hybrid' : ''}`, text: data.mode === 'hybrid' ? 'híbrida' : 'texto' }),
       ),
-      items.length ? h('div', { class: 'list' }, items.map((i) => itemCard(i, { snoozeButtons: false }))) : emptyState('🔍', `Nada para “${q}”.`),
+      items.length
+        ? h('div', { class: 'list' }, items.map((i) => itemCard(i, { snoozeButtons: false, excerpt: data.excerpts?.[i.id]?.[0] ?? null })))
+        : emptyState('🔍', `Nada para “${q}”.`),
     );
   } catch (err) {
     clear(results).append(h('div', { class: 'error-box', text: err.message }));

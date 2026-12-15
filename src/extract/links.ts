@@ -14,7 +14,7 @@ export interface LinkSnapshot {
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
-const MAX_TEXT_CHARS = 20_000;
+const MAX_TEXT_CHARS = 40_000;
 
 /** Lee el cuerpo hasta `maxBytes`, cortando el stream si se pasa. */
 async function readLimited(res: Response, maxBytes: number): Promise<{ buf: Buffer; truncated: boolean }> {

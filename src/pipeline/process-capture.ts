@@ -4,9 +4,10 @@ import { buildClassificationSystemPrompt, buildClassificationUserPrompt, truncat
 import type { ClassifiedItem } from '../ai/schemas.js';
 import type { AiFile, AiService } from '../ai/service.js';
 import { receiptKeyboard, receiptText } from '../bot/format.js';
-import type { Attachment, CaptureOverrides, Item, NewItem, Project, RawCapture, Store } from '../domain.js';
+import type { Attachment, CaptureOverrides, Item, NewItem, NewItemChunk, Project, RawCapture, Store } from '../domain.js';
 import type { LinkSnapshot } from '../extract/links.js';
 import type { Messenger } from '../messenger.js';
+import { buildItemChunks } from '../search/chunker.js';
 import { parseLocalDateTime } from '../time.js';
 import { syncReminder } from './reminders.js';
 
@@ -130,8 +131,60 @@ export async function processCapture(deps: PipelineDeps, captureId: string): Pro
     }
   }
 
+  // Chunks para RAG profundo (PDFs, links, notas largas): tampoco bloquean el guardado.
+  for (const [i, item] of items.entries()) {
+    try {
+      await indexItemChunks(deps, item, i === 0 ? attachments : [], Boolean(overrides.isPrivate));
+    } catch (err) {
+      logger.warn({ err, itemId: item.id }, 'No se pudieron indexar los chunks (el ítem quedó guardado igual)');
+    }
+  }
+
   logger.info({ captureId, items: items.length }, 'Captura procesada');
   return { items };
+}
+
+/**
+ * Parte el contenido largo del ítem (nota + texto extraído de adjuntos) en chunks y los persiste.
+ * Los embeddings sólo se calculan si el ítem no es #privado o el proveedor es local: un #privado
+ * con IA externa igual guarda los chunks (sin vector) para la búsqueda full-text local.
+ * Devuelve la cantidad de chunks guardados.
+ */
+export async function indexItemChunks(
+  deps: Pick<PipelineDeps, 'store' | 'ai' | 'logger'>,
+  item: Item,
+  attachments: Attachment[],
+  isPrivate: boolean,
+): Promise<number> {
+  const drafts = buildItemChunks(item, attachments);
+  if (drafts.length === 0) {
+    await deps.store.replaceItemChunks(item.id, []);
+    return 0;
+  }
+  let vectors: Array<number[] | null> = drafts.map(() => null);
+  if (!isPrivate || deps.ai.isLocal) {
+    const texts = drafts.map((c) => `${item.title}${c.source_label ? ` (${c.source_label})` : ''}\n${c.content}`);
+    try {
+      if (deps.ai.embedMany) {
+        vectors = await deps.ai.embedMany(texts, 'document');
+      } else {
+        vectors = [];
+        for (const t of texts) vectors.push(await deps.ai.embed(t, 'document').catch(() => null));
+      }
+    } catch (err) {
+      deps.logger.warn({ err, itemId: item.id }, 'No se pudieron vectorizar los chunks (se guardan sin embedding)');
+      vectors = drafts.map(() => null);
+    }
+  }
+  const rows: NewItemChunk[] = drafts.map((c, idx) => ({
+    attachment_id: c.attachment_id,
+    chunk_index: idx,
+    source_label: c.source_label,
+    content: c.content,
+    embedding: vectors[idx] ?? null,
+  }));
+  await deps.store.replaceItemChunks(item.id, rows);
+  return rows.length;
 }
 
 /** Descarga/lee contenido localmente: snapshots de links y texto de PDFs. */

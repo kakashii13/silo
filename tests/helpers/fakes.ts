@@ -5,16 +5,19 @@ import type { Keyboard } from '../../src/bot/format.js';
 import type {
   Attachment,
   CaptureStatus,
+  ChunkSearchHit,
   Correction,
   DashboardStats,
   DueReminder,
   Item,
+  ItemChunk,
   ItemListFilter,
   ItemPatch,
   NewAttachment,
   NewCapture,
   NewCorrection,
   NewItem,
+  NewItemChunk,
   Project,
   RawCapture,
   Reminder,
@@ -37,6 +40,11 @@ export class FakeStore implements Store {
   ftsResults: SearchHit[] = [];
   vecResults: SearchHit[] = [];
   fallbackResults: SearchHit[] = [];
+  chunks: Array<ItemChunk & { embedding: number[] | null }> = [];
+  chunkFtsResults: ChunkSearchHit[] = [];
+  chunkVecResults: ChunkSearchHit[] = [];
+  chunkFallbackResults: ChunkSearchHit[] = [];
+  replaceChunksCalls: Array<{ itemId: string; chunks: NewItemChunk[] }> = [];
   private clock = 0;
 
   private tick(): Date {
@@ -233,6 +241,40 @@ export class FakeStore implements Store {
   async fallbackSearch() {
     return this.fallbackResults;
   }
+  async replaceItemChunks(itemId: string, chunks: NewItemChunk[]) {
+    this.replaceChunksCalls.push({ itemId, chunks });
+    this.chunks = this.chunks.filter((c) => c.item_id !== itemId);
+    for (const ch of chunks) {
+      this.chunks.push({
+        id: randomUUID(),
+        item_id: itemId,
+        attachment_id: ch.attachment_id ?? null,
+        chunk_index: ch.chunk_index,
+        source_label: ch.source_label ?? null,
+        content: ch.content,
+        embedding: ch.embedding ?? null,
+        created_at: this.tick(),
+      });
+    }
+  }
+  chunksOf(itemId: string) {
+    return this.chunks.filter((c) => c.item_id === itemId).sort((a, b) => a.chunk_index - b.chunk_index);
+  }
+  async fullTextSearchChunks() {
+    return this.chunkFtsResults;
+  }
+  async vectorSearchChunks() {
+    return this.chunkVecResults;
+  }
+  async fallbackSearchChunks() {
+    return this.chunkFallbackResults;
+  }
+  async getChunksByIds(ids: string[]): Promise<ItemChunk[]> {
+    return ids
+      .map((id) => this.chunks.find((c) => c.id === id))
+      .filter((c): c is ItemChunk & { embedding: number[] | null } => Boolean(c))
+      .map(({ embedding: _e, ...c }) => ({ ...c }));
+  }
   async scheduleReminder(itemId: string, triggerAt: Date, status: ReminderStatus = 'scheduled') {
     await this.cancelReminders(itemId);
     const r: Reminder = { id: randomUUID(), item_id: itemId, trigger_at: triggerAt, status, attempts: 0, last_sent_at: null, created_at: this.tick() };
@@ -327,9 +369,18 @@ export class FakeAi implements AiService {
     this.answerCalls.push(req);
     return this.answerText;
   }
-  async embed() {
+  embedCalls: string[] = [];
+  embedManyCalls: string[][] = [];
+  async embed(text = '') {
+    this.embedCalls.push(text);
     if (this.embedResult instanceof Error) throw this.embedResult;
     return this.embedResult;
+  }
+  async embedMany(texts: string[]) {
+    this.embedManyCalls.push(texts);
+    if (this.embedResult instanceof Error) throw this.embedResult;
+    const r = this.embedResult;
+    return texts.map(() => (r ? [...r] : null));
   }
 }
 

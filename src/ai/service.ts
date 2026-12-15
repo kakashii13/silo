@@ -1,6 +1,6 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { embed, generateText, Output, type EmbeddingModel, type LanguageModel, type ModelMessage } from 'ai';
+import { embed, embedMany, generateText, Output, type EmbeddingModel, type LanguageModel, type ModelMessage } from 'ai';
 import type { Logger } from 'pino';
 import { EMBEDDING_DIMENSIONS, type Config } from '../config.js';
 import { classificationSchema, editPatchSchema, type Classification, type EditPatch } from './schemas.js';
@@ -28,10 +28,13 @@ export interface AiService {
   interpretEdit(req: ChatRequest): Promise<EditPatch>;
   answer(req: ChatRequest): Promise<string>;
   embed(text: string, purpose: 'document' | 'query'): Promise<number[] | null>;
+  /** Embeddings por lote (no bloqueante): `null` en las posiciones que no se pudieron vectorizar. */
+  embedMany?(texts: string[], purpose: 'document' | 'query'): Promise<Array<number[] | null>>;
 }
 
 const EMBED_TIMEOUT_MS = 30_000;
 const MAX_EMBED_CHARS = 8_000;
+const EMBED_BATCH_SIZE = 16;
 /** Los archivos (audio, imágenes, PDF) tardan más: piso de timeout por intento. */
 const MULTIMODAL_MIN_TIMEOUT_MS = 60_000;
 const MAX_CAUSE_DEPTH = 5;
@@ -304,6 +307,34 @@ export function createAiService(config: Config, logger: Logger): AiService {
         logger.warn({ err }, 'No se pudo generar el embedding (no bloqueante)');
         return null;
       }
+    },
+
+    async embedMany(texts, purpose) {
+      const out: Array<number[] | null> = texts.map(() => null);
+      for (let start = 0; start < texts.length; start += EMBED_BATCH_SIZE) {
+        const batch = texts
+          .slice(start, start + EMBED_BATCH_SIZE)
+          .map((t, j) => ({ idx: start + j, value: `${prefixFor(purpose)}${t}`.slice(0, MAX_EMBED_CHARS).trim() }))
+          .filter((b) => b.value);
+        if (batch.length === 0) continue;
+        try {
+          const { embeddings } = await embedMany({
+            model: embeddingModel,
+            values: batch.map((b) => b.value),
+            maxRetries: 1,
+            abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
+            ...embedOptions(purpose),
+          });
+          batch.forEach((b, j) => {
+            const vec = embeddings[j];
+            if (vec && vec.length === EMBEDDING_DIMENSIONS) out[b.idx] = vec;
+            else if (vec) logger.warn({ got: vec.length, expected: EMBEDDING_DIMENSIONS }, 'Embedding de dimensión inesperada: se omite');
+          });
+        } catch (err) {
+          logger.warn({ err, batchStart: start, batchSize: batch.length }, 'No se pudo generar un lote de embeddings (no bloqueante)');
+        }
+      }
+      return out;
     },
   };
 }

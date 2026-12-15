@@ -292,6 +292,30 @@ describe('Web App · modo token', () => {
     expect(await (await app.request('/api/search?q=', authed())).json()).toEqual({ items: [], mode: 'empty' });
   });
 
+  it('búsqueda devuelve excerpts de chunks y PATCH de body_md reindexa los chunks', async () => {
+    const { app, store, ai } = setup({ mode: 'token', token: TOKEN });
+    const doc = await store.insertItem({ scope: 'work', kind: 'doc', status: 'open', title: 'Contrato ACME' });
+    await store.replaceItemChunks(doc.id, [{ chunk_index: 0, source_label: 'contrato.pdf', content: 'Cláusula 9: penalidad del 15%.' }]);
+    const chunk = store.chunksOf(doc.id)[0]!;
+    store.chunkFtsResults = [{ chunk_id: chunk.id, item_id: doc.id, score: 1 }];
+    const body = (await (await app.request('/api/search?q=penalidad', authed())).json()) as {
+      items: Array<{ id: string }>;
+      excerpts: Record<string, string[]>;
+    };
+    expect(body.items.map((i) => i.id)).toEqual([doc.id]);
+    expect(body.excerpts).toEqual({ [doc.id]: ['Cláusula 9: penalidad del 15%.'] });
+
+    const note = await store.insertItem({ scope: 'personal', kind: 'note', status: 'open', title: 'Diario' });
+    const longBody = Array.from({ length: 12 }, (_, i) => `Párrafo ${i}. ${'Texto largo de la nota editada desde la web. '.repeat(5)}`).join('\n\n');
+    const res = await app.request(`/api/items/${note.id}`, authed(json('PATCH', { body_md: longBody })));
+    expect(res.status).toBe(200);
+    expect(store.chunksOf(note.id).length).toBeGreaterThan(1);
+    expect(ai.embedManyCalls).toHaveLength(1);
+    // editar otro campo no reindexa
+    await app.request(`/api/items/${note.id}`, authed(json('PATCH', { title: 'Diario 2' })));
+    expect(ai.embedManyCalls).toHaveLength(1);
+  });
+
   it('preguntar (RAG) excluye ítems #privado con IA externa', async () => {
     const { app, store, ai } = setup({ mode: 'token', token: TOKEN });
     const cap = await store.createCapture({ source: 'web', external_message_ids: [], raw_text: 'clave', forwarded_meta: { overrides: { isPrivate: true } } }, []);
