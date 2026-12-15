@@ -153,7 +153,7 @@ export class FakeStore implements Store {
       confidence: n.confidence ?? null,
       telegram_chat_id: n.telegram_chat_id ?? null,
       telegram_receipt_msg_id: null,
-      created_at: now,
+      created_at: n.created_at ?? now,
       updated_at: now,
     };
     this.items.set(item.id, item);
@@ -185,6 +185,15 @@ export class FakeStore implements Store {
   }
   async listItemsByCapture(captureId: string) {
     return [...this.items.values()].filter((i) => i.capture_id === captureId);
+  }
+  async findItemByExternalId(source: string, externalId: string) {
+    const match = [...this.items.values()]
+      .filter((i) => {
+        const cap = i.capture_id ? this.captures.get(i.capture_id) : undefined;
+        return cap?.source === source && cap.external_message_ids.includes(externalId);
+      })
+      .sort((a, b) => a.created_at.getTime() - b.created_at.getTime())[0];
+    return match ? { ...match } : null;
   }
   async privateItemIds(ids: string[]) {
     const out = new Set<string>();

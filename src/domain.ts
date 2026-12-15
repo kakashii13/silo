@@ -29,6 +29,8 @@ export type CaptureMeta = {
   status_message_id?: number;
   overrides?: CaptureOverrides;
   forwards?: Array<Record<string, unknown>>;
+  /** Origen externo (importadores): página de Notion de la que proviene la captura. */
+  notion?: { page_id: string; database: string; url?: string | null };
 };
 
 export type RawCapture = {
@@ -95,7 +97,10 @@ export type NewItem = Pick<Item, 'scope' | 'kind' | 'status' | 'title'> &
       | 'confidence'
       | 'telegram_chat_id'
     >
-  >;
+  > & {
+    /** Fecha de creación original (importaciones); por defecto now(). */
+    created_at?: Date;
+  };
 
 export type ItemPatch = Partial<
   Pick<
@@ -262,6 +267,8 @@ export interface Store {
   setItemReceipt(id: string, chatId: number, messageId: number): Promise<void>;
   getItemsByIds(ids: string[]): Promise<Item[]>;
   listItemsByCapture(captureId: string): Promise<Item[]>;
+  /** Primer ítem cuya captura tiene ese `source` y ese id externo (idempotencia de importadores). */
+  findItemByExternalId(source: string, externalId: string): Promise<Item | null>;
   /** IDs (de entre los dados) que provienen de capturas marcadas #privado. */
   privateItemIds(ids: string[]): Promise<Set<string>>;
 

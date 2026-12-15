@@ -18,7 +18,9 @@
     "migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
     "migrate:prod": "node --env-file-if-exists=.env dist/db/migrate-cli.js",
     "reindex": "tsx --env-file-if-exists=.env src/db/reindex-cli.ts",
-    "reindex:prod": "node --env-file-if-exists=.env dist/db/reindex-cli.js"
+    "reindex:prod": "node --env-file-if-exists=.env dist/db/reindex-cli.js",
+    "import:notion": "tsx --env-file-if-exists=.env src/import/notion-cli.ts",
+    "import:notion:prod": "node --env-file-if-exists=.env dist/import/notion-cli.js"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.139",

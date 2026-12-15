@@ -189,8 +189,8 @@ export class PgStore implements Store {
   async insertItem(item: NewItem): Promise<Item> {
     const { rows } = await this.pool.query<Item>(
       `INSERT INTO items (capture_id, scope, kind, status, title, summary, body_md, project_id, tags, people,
-                          priority, due_at, remind_at, confidence, telegram_chat_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                          priority, due_at, remind_at, confidence, telegram_chat_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, COALESCE($16::timestamptz, now()))
        RETURNING ${ITEM_COLUMNS}`,
       [
         item.capture_id ?? null,
@@ -208,6 +208,7 @@ export class PgStore implements Store {
         item.remind_at ?? null,
         item.confidence ?? null,
         item.telegram_chat_id ?? null,
+        item.created_at ?? null,
       ],
     );
     return rows[0]!;
@@ -266,6 +267,22 @@ export class PgStore implements Store {
   async listItemsByCapture(captureId: string): Promise<Item[]> {
     const { rows } = await this.pool.query<Item>(`SELECT ${ITEM_COLUMNS} FROM items WHERE capture_id = $1 ORDER BY created_at, id`, [captureId]);
     return rows;
+  }
+
+  async findItemByExternalId(source: string, externalId: string): Promise<Item | null> {
+    const cols = ITEM_COLUMNS.split(',')
+      .map((c) => `i.${c.trim()}`)
+      .join(', ');
+    const { rows } = await this.pool.query<Item>(
+      `SELECT ${cols}
+         FROM items i
+         JOIN raw_captures rc ON rc.id = i.capture_id
+        WHERE rc.source = $1 AND $2 = ANY(rc.external_message_ids)
+        ORDER BY i.created_at ASC
+        LIMIT 1`,
+      [source, externalId],
+    );
+    return rows[0] ?? null;
   }
 
   async privateItemIds(ids: string[]): Promise<Set<string>> {
