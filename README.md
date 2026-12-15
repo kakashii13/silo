@@ -296,6 +296,8 @@ Todas las variables están documentadas en [`.env.example`](.env.example). Las m
 | `LLM_PROVIDER` | `gemini` | `gemini` \| `ollama` \| `openai-compatible` |
 | `GEMINI_API_KEY` | — | obligatorio con gemini |
 | `GEMINI_MODEL` | `gemini-3.5-flash` | modelo de chat/multimodal |
+| `GEMINI_FALLBACK_MODELS` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | modelos de fallback (coma) ante 503/429/timeout; vacío = sin fallback |
+| `LLM_TIMEOUT_MS` | `30000` | timeout por intento al LLM (multimodal: mínimo 60000) |
 | `TIMEZONE` | `America/Argentina/Buenos_Aires` | zona para fechas y cron |
 | `WORK_HOURS_START/END`, `WORK_DAYS` | `08:30`/`19:30`, `1,2,3,4,5` | horario laboral |
 | `BURST_WINDOW_MS` | `8000` | ventana de agrupación de ráfagas |

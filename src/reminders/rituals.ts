@@ -58,6 +58,7 @@ export async function morningBriefing(deps: RitualDeps): Promise<boolean> {
     now,
   });
   await deps.messenger.send(deps.chatId, text);
+  deps.logger.info({ items: items.length, reviewCount }, 'Briefing matutino enviado');
   return true;
 }
 
@@ -71,6 +72,7 @@ export async function eveningReview(deps: RitualDeps): Promise<boolean> {
     deps.chatId,
     `🌙 Cierre del día: quedaron <b>${count}</b> ${count === 1 ? 'captura' : 'capturas'} de hoy para revisar. Tocá /revisar y lo resolvés en un minuto.`,
   );
+  deps.logger.info({ count }, 'Cierre nocturno enviado');
   return true;
 }
 

@@ -11,8 +11,8 @@ import { fetchLinkSnapshot } from './extract/links.js';
 import { extractPdfText } from './extract/pdf.js';
 import { buildApp, startHttpServer } from './http/server.js';
 import { createLogger } from './logger.js';
-import { createFallbackItem, processCapture, type PipelineDeps } from './pipeline/process-capture.js';
-import { startQueue } from './queue/boss.js';
+import { createFallbackItem, notifyCaptureRetry, processCapture, type PipelineDeps } from './pipeline/process-capture.js';
+import { CAPTURE_RETRY_LIMIT, startQueue } from './queue/boss.js';
 import { dispatchReminders } from './reminders/dispatcher.js';
 import { eveningReview, morningBriefing, runBackup } from './reminders/rituals.js';
 
@@ -76,6 +76,7 @@ async function main(): Promise<void> {
           }
           logger.warn({ err, captureId, retry: meta.retryCount }, 'Falló el procesamiento, se reintentará');
           await store.setCaptureStatus(captureId, 'pending', message).catch(() => undefined);
+          await notifyCaptureRetry(pipelineDeps, captureId, meta.retryCount + 2, CAPTURE_RETRY_LIMIT + 1);
           throw err;
         }
       },

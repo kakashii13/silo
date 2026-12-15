@@ -209,8 +209,10 @@ async function classifyCapture(
     .map((f) => (typeof f.from === 'string' ? f.from : null))
     .filter((x): x is string => Boolean(x));
 
-  const now = deps.now();
-  const system = buildClassificationSystemPrompt({ now, timezone: config.timezone, projects, overrides, corrections });
+  // Anclamos los tiempos relativos ("en 5 minutos") al momento de la captura, no al del reintento.
+  const referenceNow =
+    capture.created_at instanceof Date && !Number.isNaN(capture.created_at.getTime()) ? capture.created_at : deps.now();
+  const system = buildClassificationSystemPrompt({ now: referenceNow, timezone: config.timezone, projects, overrides, corrections });
   const user = buildClassificationUserPrompt({ text: capture.raw_text ?? '', attachments: promptAttachments, forwardedFrom });
   const result = await ai.classify({ system, user, files });
 
@@ -224,6 +226,22 @@ async function classifyCapture(
   }
 
   return result.items.map((ci) => classifiedToDraft(ci, overrides, projects, config));
+}
+
+/** Actualiza el mensaje "⏳ Procesando..." cuando un intento falla y pg-boss va a reintentar. */
+export async function notifyCaptureRetry(
+  deps: Pick<PipelineDeps, 'store' | 'messenger' | 'logger'>,
+  captureId: string,
+  nextAttempt: number,
+  totalAttempts: number,
+): Promise<void> {
+  const capture = await deps.store.getCapture(captureId).catch(() => null);
+  const chatId = capture?.forwarded_meta?.chat_id;
+  const statusMsgId = capture?.forwarded_meta?.status_message_id;
+  if (!chatId || !statusMsgId) return;
+  await deps.messenger
+    .edit(chatId, statusMsgId, `⏳ La IA está demorada, reintentando (${nextAttempt}/${totalAttempts})...`)
+    .catch((err) => deps.logger.warn({ err, captureId }, 'No se pudo actualizar el estado de reintento'));
 }
 
 /** Convierte la salida del LLM en un ítem a insertar, aplicando overrides y umbrales. */

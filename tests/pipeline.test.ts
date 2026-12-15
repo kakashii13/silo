@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ClassifiedItem } from '../src/ai/schemas.js';
 import { silentLogger } from '../src/logger.js';
-import { createFallbackItem, processCapture, type PipelineDeps } from '../src/pipeline/process-capture.js';
+import { createFallbackItem, notifyCaptureRetry, processCapture, type PipelineDeps } from '../src/pipeline/process-capture.js';
 import { FakeAi, FakeMessenger, FakeStore } from './helpers/fakes.js';
 
 const TZ = 'America/Argentina/Buenos_Aires';
@@ -243,5 +243,44 @@ describe('createFallbackItem', () => {
     await processCapture(deps, cap.id);
     await createFallbackItem(deps, cap.id, 'err');
     expect(store.items.size).toBe(1);
+  });
+});
+
+describe('anclaje temporal y feedback de reintentos', () => {
+  it('usa capture.created_at (no deps.now()) como hora de referencia del prompt en un reintento', async () => {
+    const { store, ai, deps } = setup();
+    deps.now = () => new Date('2026-12-15T14:08:00Z'); // 11:08 ART, el reintento
+    ai.classification = { items: [classified({ kind: 'reminder', due_at: null, remind_at: '2026-12-15T11:09' })], attachment_extractions: [] };
+    const cap = await capture(store, 'avisame en 5 minutos que tengo que ir a la verduleria');
+    store.captures.get(cap.id)!.created_at = new Date('2026-12-15T14:04:00Z'); // 11:04 ART, la captura original
+
+    await processCapture(deps, cap.id);
+
+    const system = ai.classifyCalls[0]!.system;
+    expect(system).toContain('2026-12-15 11:04');
+    expect(system).not.toContain('11:08');
+  });
+
+  it('notifyCaptureRetry edita el ⏳ con el número de intento', async () => {
+    const { store, messenger, deps } = setup();
+    const cap = await capture(store, 'algo');
+    await notifyCaptureRetry(deps, cap.id, 2, 3);
+    expect(messenger.messages).toHaveLength(1);
+    expect(messenger.messages[0]).toMatchObject({
+      chatId: CHAT,
+      messageId: 777,
+      edited: true,
+      text: '⏳ La IA está demorada, reintentando (2/3)...',
+    });
+  });
+
+  it('notifyCaptureRetry no hace nada si no hay status_message_id', async () => {
+    const { store, messenger, deps } = setup();
+    const cap = await store.createCapture(
+      { source: 'telegram', external_message_ids: ['9'], raw_text: 'x', forwarded_meta: { chat_id: CHAT, overrides: {} } },
+      [],
+    );
+    await notifyCaptureRetry(deps, cap.id, 2, 3);
+    expect(messenger.messages).toHaveLength(0);
   });
 });

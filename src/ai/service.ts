@@ -30,12 +30,138 @@ export interface AiService {
   embed(text: string, purpose: 'document' | 'query'): Promise<number[] | null>;
 }
 
-const LLM_TIMEOUT_MS = 120_000;
 const EMBED_TIMEOUT_MS = 30_000;
 const MAX_EMBED_CHARS = 8_000;
+/** Los archivos (audio, imágenes, PDF) tardan más: piso de timeout por intento. */
+const MULTIMODAL_MIN_TIMEOUT_MS = 60_000;
+const MAX_CAUSE_DEPTH = 5;
+
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ECONNREFUSED',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+const TRANSIENT_MESSAGE_RE = /fetch failed|network|socket|timed out/i;
+
+type ErrorLike = {
+  name?: unknown;
+  message?: unknown;
+  statusCode?: unknown;
+  status?: unknown;
+  isRetryable?: unknown;
+  code?: unknown;
+  responseBody?: unknown;
+  cause?: unknown;
+  lastError?: unknown;
+};
+
+/** Recorre el error y su cadena `.cause` / `.lastError` (con tope de profundidad contra ciclos). */
+function errorChain(err: unknown): ErrorLike[] {
+  const chain: ErrorLike[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = err;
+  while (current && typeof current === 'object' && !seen.has(current) && chain.length < MAX_CAUSE_DEPTH) {
+    seen.add(current);
+    const e = current as ErrorLike;
+    chain.push(e);
+    current = e.cause ?? e.lastError;
+  }
+  return chain;
+}
+
+function statusOf(e: ErrorLike): number | undefined {
+  const raw = typeof e.statusCode === 'number' ? e.statusCode : typeof e.status === 'number' ? e.status : undefined;
+  return raw !== undefined && Number.isFinite(raw) ? raw : undefined;
+}
+
+/** true si vale la pena probar otro modelo: 5xx, 429, 408, 404 (modelo retirado), timeouts y errores de red. */
+export function isTransientAiError(err: unknown): boolean {
+  for (const e of errorChain(err)) {
+    if (e.name === 'TimeoutError' || e.name === 'AbortError') return true;
+    const status = statusOf(e);
+    if (status !== undefined && (status === 404 || status === 408 || status === 429 || status >= 500)) return true;
+    if (e.isRetryable === true) return true;
+    if (typeof e.code === 'string' && TRANSIENT_NETWORK_CODES.has(e.code)) return true;
+    if (typeof e.message === 'string' && TRANSIENT_MESSAGE_RE.test(e.message)) return true;
+  }
+  return false;
+}
+
+const SECRET_RE = /(key=|api[_-]?key["':= ]+|bearer\s+)[A-Za-z0-9._-]{8,}/gi;
+function redact(text: string): string {
+  return text.replace(SECRET_RE, '$1[redacted]').replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted]');
+}
+
+/** Resumen estructurado (sin secretos) de un error de IA, para logs. */
+export function describeAiError(err: unknown): {
+  errorName?: string;
+  message?: string;
+  statusCode?: number;
+  isRetryable?: boolean;
+  responseBody?: string;
+} {
+  const chain = errorChain(err);
+  const first = chain[0];
+  const out: ReturnType<typeof describeAiError> = {};
+  if (!first) {
+    out.message = redact(String(err));
+    return out;
+  }
+  if (typeof first.name === 'string') out.errorName = first.name;
+  if (typeof first.message === 'string') out.message = redact(first.message).slice(0, 500);
+  for (const e of chain) {
+    const status = statusOf(e);
+    if (out.statusCode === undefined && status !== undefined) out.statusCode = status;
+    if (out.isRetryable === undefined && typeof e.isRetryable === 'boolean') out.isRetryable = e.isRetryable;
+    if (out.responseBody === undefined && typeof e.responseBody === 'string' && e.responseBody) {
+      out.responseBody = redact(e.responseBody).slice(0, 300);
+    }
+  }
+  return out;
+}
+
+export interface NamedModel<M = LanguageModel> {
+  name: string;
+  model: M;
+}
+
+/** Ejecuta `run` con el primer modelo; ante errores transitorios pasa al siguiente de la lista. */
+export async function withModelFallback<T, M = LanguageModel>(
+  models: ReadonlyArray<NamedModel<M>>,
+  run: (model: M, modelName: string) => Promise<T>,
+  logger: Logger,
+  operation: string,
+): Promise<T> {
+  if (models.length === 0) throw new Error(`No hay modelos de IA configurados para ${operation}`);
+  for (let i = 0; i < models.length; i++) {
+    const entry = models[i]!;
+    try {
+      const result = await run(entry.model, entry.name);
+      if (i > 0) logger.info({ operation, model: entry.name, fallbackIndex: i }, 'IA respondió usando modelo de fallback');
+      return result;
+    } catch (err) {
+      if (i < models.length - 1 && isTransientAiError(err)) {
+        logger.warn(
+          { operation, model: entry.name, nextModel: models[i + 1]!.name, ...describeAiError(err) },
+          'Falló modelo de IA; probando fallback',
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+  // Inalcanzable: el último intento retorna o relanza.
+  throw new Error(`withModelFallback: sin resultado para ${operation}`);
+}
 
 export function createAiService(config: Config, logger: Logger): AiService {
-  let chatModel: LanguageModel;
+  let chatModels: NamedModel[];
   let embeddingModel: EmbeddingModel;
   let embedOptions: (purpose: 'document' | 'query') => { providerOptions?: Record<string, Record<string, string | number>> };
   let prefixFor: (purpose: 'document' | 'query') => string = () => '';
@@ -43,7 +169,8 @@ export function createAiService(config: Config, logger: Logger): AiService {
 
   if (provider === 'gemini') {
     const google = createGoogleGenerativeAI({ apiKey: config.GEMINI_API_KEY });
-    chatModel = google(config.GEMINI_MODEL);
+    const modelNames = [...new Set([config.GEMINI_MODEL, ...config.GEMINI_FALLBACK_MODELS])];
+    chatModels = modelNames.map((name) => ({ name, model: google(name) }));
     embeddingModel = google.embedding(config.GEMINI_EMBEDDING_MODEL);
     embedOptions = (purpose) => ({
       providerOptions: {
@@ -60,7 +187,7 @@ export function createAiService(config: Config, logger: Logger): AiService {
       apiKey: config.OPENAI_COMPATIBLE_API_KEY ?? 'ollama',
       supportsStructuredOutputs: true,
     });
-    chatModel = compat.chatModel(config.OLLAMA_MODEL);
+    chatModels = [{ name: config.OLLAMA_MODEL, model: compat.chatModel(config.OLLAMA_MODEL) }];
     embeddingModel = compat.embeddingModel(config.OLLAMA_EMBEDDING_MODEL);
     embedOptions = () => ({});
     // nomic-embed-text rinde mejor con prefijos de tarea
@@ -70,6 +197,10 @@ export function createAiService(config: Config, logger: Logger): AiService {
   }
 
   const multimodal = provider === 'gemini';
+
+  function timeoutFor(req: ChatRequest): number {
+    return req.files?.length ? Math.max(config.LLM_TIMEOUT_MS, MULTIMODAL_MIN_TIMEOUT_MS) : config.LLM_TIMEOUT_MS;
+  }
 
   function toMessages(req: ChatRequest): ModelMessage[] {
     const content: Array<
@@ -89,42 +220,65 @@ export function createAiService(config: Config, logger: Logger): AiService {
     multimodal,
     isLocal: provider === 'ollama',
 
+    // maxRetries: 0 → cada modelo falla rápido ante 503/429 y pasamos al fallback en vez de
+    // quemar el timeout en el backoff interno del AI SDK. El AbortSignal es nuevo por intento.
     async classify(req) {
-      const result = await generateText({
-        model: chatModel,
-        system: req.system,
-        messages: toMessages(req),
-        output: Output.object({ schema: classificationSchema, name: 'silo_classification' }),
-        temperature: 0.2,
-        maxRetries: 2,
-        abortSignal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-      });
-      return result.output;
+      return withModelFallback(
+        chatModels,
+        async (model) => {
+          const result = await generateText({
+            model,
+            system: req.system,
+            messages: toMessages(req),
+            output: Output.object({ schema: classificationSchema, name: 'silo_classification' }),
+            temperature: 0.2,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(timeoutFor(req)),
+          });
+          return result.output;
+        },
+        logger,
+        'classify',
+      );
     },
 
     async interpretEdit(req) {
-      const result = await generateText({
-        model: chatModel,
-        system: req.system,
-        messages: toMessages(req),
-        output: Output.object({ schema: editPatchSchema, name: 'silo_edit' }),
-        temperature: 0,
-        maxRetries: 2,
-        abortSignal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-      });
-      return result.output;
+      return withModelFallback(
+        chatModels,
+        async (model) => {
+          const result = await generateText({
+            model,
+            system: req.system,
+            messages: toMessages(req),
+            output: Output.object({ schema: editPatchSchema, name: 'silo_edit' }),
+            temperature: 0,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(timeoutFor(req)),
+          });
+          return result.output;
+        },
+        logger,
+        'interpretEdit',
+      );
     },
 
     async answer(req) {
-      const result = await generateText({
-        model: chatModel,
-        system: req.system,
-        messages: toMessages(req),
-        temperature: 0.3,
-        maxRetries: 2,
-        abortSignal: AbortSignal.timeout(LLM_TIMEOUT_MS),
-      });
-      return result.text.trim();
+      return withModelFallback(
+        chatModels,
+        async (model) => {
+          const result = await generateText({
+            model,
+            system: req.system,
+            messages: toMessages(req),
+            temperature: 0.3,
+            maxRetries: 0,
+            abortSignal: AbortSignal.timeout(timeoutFor(req)),
+          });
+          return result.text.trim();
+        },
+        logger,
+        'answer',
+      );
     },
 
     async embed(text, purpose) {

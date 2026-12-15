@@ -36,6 +36,16 @@ export const configSchema = z
     GEMINI_API_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
     GEMINI_MODEL: z.string().default('gemini-3.5-flash'),
     GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
+    GEMINI_FALLBACK_MODELS: z
+      .string()
+      .default('gemini-3.5-flash-lite,gemini-3.1-flash-lite')
+      .transform((s) =>
+        s
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean),
+      ),
+    LLM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
     OLLAMA_BASE_URL: z.string().default('http://ollama:11434/v1'),
     OLLAMA_MODEL: z.string().default('qwen2.5:3b'),
     OLLAMA_EMBEDDING_MODEL: z.string().default('nomic-embed-text'),
