@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ScheduleConfig } from '../src/config.js';
 import {
   canDeliver,
+  canDeliverReminder,
   formatShort,
   isMuted,
   isQuietHours,
@@ -43,11 +44,68 @@ describe('horario laboral', () => {
 });
 
 describe('horas de silencio y /silencio', () => {
-  it('rango que cruza medianoche', () => {
+  it('rango que cruza medianoche y fronteras exactas [start, end)', () => {
+    expect(isQuietHours(ar('2026-12-15T22:59:00'), cfg)).toBe(false);
+    expect(isQuietHours(ar('2026-12-15T23:00:00'), cfg)).toBe(true);
     expect(isQuietHours(ar('2026-12-15T23:30:00'), cfg)).toBe(true);
     expect(isQuietHours(ar('2026-12-16T03:00:00'), cfg)).toBe(true);
+    expect(isQuietHours(ar('2026-12-16T07:29:00'), cfg)).toBe(true);
     expect(isQuietHours(ar('2026-12-16T07:30:00'), cfg)).toBe(false);
     expect(isQuietHours(ar('2026-12-16T15:00:00'), cfg)).toBe(false);
+  });
+
+  it('canDeliverReminder respeta /silencio pero entrega recordatorios explícitos nocturnos o de horizonte corto', () => {
+    // Caso incidente: personal + reminder creado 22:55 para 23:00
+    const created2255 = ar('2026-12-14T22:55:00');
+    const trigger2300 = ar('2026-12-14T23:00:00');
+    expect(
+      canDeliverReminder({ scope: 'personal', kind: 'reminder', triggerAt: trigger2300, referenceAt: created2255 }, trigger2300, cfg),
+    ).toBe(true);
+    expect(
+      canDeliverReminder({ scope: 'personal', kind: 'reminder', triggerAt: trigger2300, referenceAt: created2255 }, ar('2026-12-14T23:01:00'), cfg),
+    ).toBe(true);
+
+    // Hora explícita en medio de quietHours (creado 15:00 para 23:30)
+    expect(
+      canDeliverReminder(
+        { scope: 'personal', kind: 'reminder', triggerAt: ar('2026-12-14T23:30:00'), referenceAt: ar('2026-12-14T15:00:00') },
+        ar('2026-12-14T23:30:00'),
+        cfg,
+      ),
+    ).toBe(true);
+
+    // Horizonte corto en trabajo (creado 19:26 para 19:31, fuera de 19:30)
+    expect(
+      canDeliverReminder(
+        { scope: 'work', kind: 'reminder', triggerAt: ar('2026-12-15T19:31:00'), referenceAt: ar('2026-12-15T19:26:00') },
+        ar('2026-12-15T19:31:00'),
+        cfg,
+      ),
+    ).toBe(true);
+
+    // Tarea personal de las 20:00 evaluada de noche sí se difiere
+    expect(
+      canDeliverReminder(
+        { scope: 'personal', kind: 'task', triggerAt: ar('2026-12-14T20:00:00'), referenceAt: ar('2026-12-14T10:00:00') },
+        ar('2026-12-14T23:30:00'),
+        cfg,
+      ),
+    ).toBe(false);
+
+    // Caída larga: si ya pasaron > 30 min del trigger de las 23:00, no despierta a las 04:00
+    expect(
+      canDeliverReminder({ scope: 'personal', kind: 'reminder', triggerAt: trigger2300, referenceAt: created2255 }, ar('2026-12-15T04:00:00'), cfg),
+    ).toBe(false);
+
+    // /silencio activo bloquea incluso un recordatorio de 5 min
+    expect(
+      canDeliverReminder(
+        { scope: 'personal', kind: 'reminder', triggerAt: trigger2300, referenceAt: created2255 },
+        trigger2300,
+        cfg,
+        ar('2026-12-14T23:30:00'),
+      ),
+    ).toBe(false);
   });
 
   it('isMuted compara contra ahora', () => {

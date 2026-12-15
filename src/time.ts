@@ -1,6 +1,6 @@
 import { DateTime } from 'luxon';
 import type { ScheduleConfig } from './config.js';
-import type { Scope } from './domain.js';
+import type { Kind, Scope } from './domain.js';
 
 const WEEKDAYS_ES = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 const WEEKDAYS_SHORT_ES = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
@@ -138,6 +138,44 @@ export function canDeliver(scope: Scope, now: Date, cfg: ScheduleConfig, mutedUn
   if (isMuted(mutedUntil, now)) return false;
   if (scope === 'work') return isWithinWorkHours(now, cfg);
   return !isQuietHours(now, cfg);
+}
+
+const SHORT_HORIZON_MS = 2 * 60 * 60_000;
+const MAX_EXPLICIT_LATE_MS = 30 * 60_000;
+
+export interface ReminderDeliveryTarget {
+  scope: Scope;
+  kind: Kind;
+  triggerAt: Date;
+  referenceAt: Date;
+}
+
+/**
+ * Evalúa si un recordatorio puntual puede entregarse ahora:
+ *  - `/silencio` activo bloquea todo.
+ *  - Si `canDeliver` lo permite, sale de inmediato.
+ *  - Si `kind === 'reminder'` y no excede 30 min de atraso:
+ *      · horizonte corto (`<= 2h` desde creación/actualización) sale incluso en silencio/fuera de horario,
+ *      · `personal` con hora objetivo dentro de `quietHours` sale a su hora.
+ */
+export function canDeliverReminder(
+  target: ReminderDeliveryTarget,
+  now: Date,
+  cfg: ScheduleConfig,
+  mutedUntil?: Date | null,
+): boolean {
+  if (isMuted(mutedUntil, now)) return false;
+  if (canDeliver(target.scope, now, cfg, mutedUntil)) return true;
+  if (target.kind !== 'reminder') return false;
+
+  const latenessMs = now.getTime() - target.triggerAt.getTime();
+  if (latenessMs > MAX_EXPLICIT_LATE_MS) return false;
+
+  const horizonMs = target.triggerAt.getTime() - target.referenceAt.getTime();
+  if (horizonMs >= 0 && horizonMs <= SHORT_HORIZON_MS) return true;
+
+  if (target.scope === 'personal' && isQuietHours(target.triggerAt, cfg)) return true;
+  return false;
 }
 
 export function startOfDay(date: Date, tz: string): Date {

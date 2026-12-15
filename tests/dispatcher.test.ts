@@ -74,6 +74,42 @@ describe('dispatcher de recordatorios', () => {
     expect(messenger.messages).toHaveLength(0);
   });
 
+  it('entrega recordatorio explícito en horas de silencio (ej. 22:55 → 23:00) salvo /silencio activo', async () => {
+    const now = ar('2026-12-14T23:00:00');
+    const { store, messenger, deps } = await setup(now);
+    const created2255 = ar('2026-12-14T22:55:00');
+    const rem = await store.insertItem({ scope: 'personal', kind: 'reminder', status: 'open', title: 'Sacar a Siembra', remind_at: now });
+    rem.created_at = created2255;
+    rem.updated_at = created2255;
+    await store.scheduleReminder(rem.id, now);
+
+    // Tarea diurna de las 20:00 evaluada a las 23:00 queda retenida
+    const task = await store.insertItem({ scope: 'personal', kind: 'task', status: 'open', title: 'Leer mail', due_at: ar('2026-12-14T20:00:00') });
+    task.created_at = ar('2026-12-14T10:00:00');
+    task.updated_at = ar('2026-12-14T10:00:00');
+    await store.scheduleReminder(task.id, ar('2026-12-14T20:00:00'));
+
+    expect(await dispatchReminders(deps)).toBe(1);
+    expect(messenger.messages).toHaveLength(1);
+    expect(messenger.messages[0]!.text).toContain('Sacar a Siembra');
+    expect(store.reminders.find((r) => r.item_id === rem.id)!.status).toBe('sent');
+    expect(store.reminders.find((r) => r.item_id === task.id)!.status).toBe('scheduled');
+  });
+
+  it('/silencio activo bloquea incluso recordatorio de 5 minutos a las 23:00', async () => {
+    const now = ar('2026-12-14T23:00:00');
+    const { store, messenger, deps } = await setup(now);
+    const rem = await store.insertItem({ scope: 'personal', kind: 'reminder', status: 'open', title: 'Sacar a Siembra', remind_at: now });
+    rem.created_at = ar('2026-12-14T22:55:00');
+    rem.updated_at = ar('2026-12-14T22:55:00');
+    await store.scheduleReminder(rem.id, now);
+    await store.setSetting(MUTED_UNTIL_KEY, ar('2026-12-14T23:45:00').toISOString());
+
+    expect(await dispatchReminders(deps)).toBe(0);
+    expect(messenger.messages).toHaveLength(0);
+    expect(store.reminders.find((r) => r.item_id === rem.id)!.status).toBe('scheduled');
+  });
+
   it('parte en varios mensajes si hay muchos', () => {
     const now = ar('2026-12-15T10:00:00');
     const list = Array.from({ length: 10 }, (_, i) => {

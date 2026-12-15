@@ -3,7 +3,7 @@ import { escapeHtml, itemLine, reminderButtons, type Keyboard } from '../bot/for
 import type { ScheduleConfig } from '../config.js';
 import type { DueReminder, Store } from '../domain.js';
 import type { Messenger } from '../messenger.js';
-import { canDeliver } from '../time.js';
+import { canDeliverReminder } from '../time.js';
 
 export const MUTED_UNTIL_KEY = 'muted_until';
 const MAX_PER_MESSAGE = 8;
@@ -29,7 +29,10 @@ export function selectDeliverable(due: DueReminder[], now: Date, schedule: Sched
   const seen = new Set<string>();
   return due.filter((d) => {
     if (seen.has(d.item.id)) return false;
-    if (!canDeliver(d.item.scope, now, schedule, mutedUntil)) return false;
+    const referenceAt = new Date(Math.max(d.item.created_at.getTime(), d.item.updated_at.getTime()));
+    if (!canDeliverReminder({ scope: d.item.scope, kind: d.item.kind, triggerAt: d.reminder.trigger_at, referenceAt }, now, schedule, mutedUntil)) {
+      return false;
+    }
     seen.add(d.item.id);
     return true;
   });
