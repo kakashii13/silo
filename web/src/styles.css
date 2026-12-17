@@ -1,5 +1,27 @@
 @import 'tailwindcss';
 
+@font-face {
+  font-family: Inter;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url('./fonts/inter.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  font-weight: 500 600;
+  font-display: swap;
+  src: url('./fonts/space-grotesk.woff2') format('woff2');
+}
+@layer base {
+  h1, h2, h3, .silo-brand {
+    font-family: 'Space Grotesk', var(--font);
+    letter-spacing: -0.025em;
+  }
+  ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
+  :root:not([data-theme='light']) .prose-silo a { color: #ff9a4d; }
+  :root:not([data-theme='light']) .prose-silo a:hover { color: #ffc08f; }
+}
+
 /* ---------------------------------------------------------------------------
    Tokens de diseño (compartidos con el Canvas del Mapa vía getComputedStyle).
    Oscuro por defecto; [data-theme="light"] lo sobreescribe.
@@ -9,18 +31,18 @@
   --font: 'Inter', 'InterVariable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
 
-  --bg: #0e1013;
-  --bg-elev: #15181d;
-  --bg-elev-2: #1b1f26;
-  --bg-hover: #20252d;
-  --border: #252a33;
-  --border-strong: #353c48;
-  --text: #e7e9ee;
-  --text-2: #a4abb8;
-  --text-3: #6d7584;
-  --accent: #8b9cff;
-  --accent-strong: #6f83ff;
-  --accent-fg: #0e1013;
+  --bg: #141210;
+  --bg-elev: #1e1b18;
+  --bg-elev-2: #28231f;
+  --bg-hover: #332c26;
+  --border: #39322c;
+  --border-strong: #56483e;
+  --text: #e9ede9;
+  --text-2: #c5ccc6;
+  --text-3: #9aa39c;
+  --accent: #ff7a1a;
+  --accent-strong: #ff9a4d;
+  --accent-fg: #0b0b0b;
   --warn: #f2c063;
   --danger: #ff7a7a;
   --ok: #5fd49a;
@@ -31,17 +53,17 @@
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #fbfbfa;
+  --bg: #fbf8f4;
   --bg-elev: #ffffff;
-  --bg-elev-2: #f4f4f2;
-  --bg-hover: #efefec;
-  --border: #e6e6e2;
-  --border-strong: #d3d3cd;
-  --text: #1d1f23;
-  --text-2: #565b66;
-  --text-3: #8b909a;
-  --accent: #4f5fd6;
-  --accent-strong: #3e4ec4;
+  --bg-elev-2: #f6efe8;
+  --bg-hover: #f2e7dd;
+  --border: #e7ddd4;
+  --border-strong: #ccbcaf;
+  --text: #211c18;
+  --text-2: #574e46;
+  --text-3: #74685f;
+  --accent: #b84400;
+  --accent-strong: #943600;
   --accent-fg: #ffffff;
   --warn: #b7791f;
   --danger: #d64545;

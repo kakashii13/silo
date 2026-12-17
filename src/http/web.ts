@@ -23,6 +23,10 @@ const ROOT_FILES: Record<string, readonly [string, string]> = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/esfera-180.png': ['esfera-180.png', 'image/png'],
+  '/esfera-192.png': ['esfera-192.png', 'image/png'],
+  '/esfera-512.png': ['esfera-512.png', 'image/png'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
 };

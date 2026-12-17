@@ -97,7 +97,7 @@ function useTheme(): [Theme, () => void, (t: Theme) => void] {
     const apply = () => {
       const resolved = theme === 'auto' ? (mq.matches ? 'light' : 'dark') : theme;
       document.documentElement.dataset.theme = resolved;
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#0e1013' : '#fbfbfa');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#141210' : '#fbf8f4');
     };
     apply();
     mq.addEventListener('change', apply);
@@ -317,7 +317,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
     <>
       <div className="mb-5 flex items-center gap-2.5 px-2">
         <img src="/icon.svg" alt="" width={28} height={28} className="rounded-lg" />
-        <span className="text-[1.05rem] font-semibold tracking-tight">Silo</span>
+        <span className="silo-brand text-xl font-semibold tracking-tight">Silo</span>
       </div>
       <button
         type="button"

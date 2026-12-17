@@ -83,7 +83,7 @@ describe('Web App · modo token', () => {
     expect(shell.headers.get('x-frame-options')).toBe('DENY');
     expect(shell.headers.get('cache-control')).toBe('no-cache');
     expect(await shell.text()).toMatch(/<script type="module" crossorigin src="\/assets\/index-[\w-]+\.js"><\/script>/);
-    for (const asset of ['/index.html', '/manifest.webmanifest', '/icon.svg', '/sw.js']) {
+    for (const asset of ['/index.html', '/manifest.webmanifest', '/icon.svg', '/favicon.svg', '/esfera-180.png', '/esfera-192.png', '/esfera-512.png', '/sw.js']) {
       const res = await app.request(asset);
       expect(res.status, asset).toBe(200);
       expect(res.headers.get('cache-control'), asset).toBe('no-cache');
@@ -574,7 +574,7 @@ describe('Web App · modo token', () => {
     expect(cssRes.headers.get('cache-control')).toContain('immutable');
 
     const sw = await (await app.request('/sw.js')).text();
-    expect(sw).toContain("'silo-shell-v5'");
+    expect(sw).toContain("'silo-shell-v6'");
     expect(sw).toContain("'/api/'");
   });
 

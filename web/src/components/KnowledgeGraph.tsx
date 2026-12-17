@@ -39,13 +39,13 @@ function readColors(): Colors {
   const cs = getComputedStyle(document.documentElement);
   const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
   return {
-    bg: v('--bg', '#0e1013'),
-    bgElev: v('--bg-elev', '#15181d'),
-    border: v('--border-strong', '#353c48'),
-    text: v('--text', '#e7e9ee'),
-    text2: v('--text-2', '#a4abb8'),
-    text3: v('--text-3', '#6d7584'),
-    accent: v('--accent', '#8b9cff'),
+    bg: v('--bg', '#141210'),
+    bgElev: v('--bg-elev', '#1e1b18'),
+    border: v('--border-strong', '#56483e'),
+    text: v('--text', '#e9ede9'),
+    text2: v('--text-2', '#c5ccc6'),
+    text3: v('--text-3', '#9aa39c'),
+    accent: v('--accent', '#ff7a1a'),
     warn: v('--warn', '#f2c063'),
     danger: v('--danger', '#ff7a7a'),
     work: v('--work', '#7cb4ff'),
