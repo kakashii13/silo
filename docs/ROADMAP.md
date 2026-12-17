@@ -76,8 +76,42 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
 - [x] Acciones en lote (`PATCH /api/items/bulk`): mover de proyecto (heredando el ámbito), cambiar ámbito/tipo/prioridad, agregar o quitar etiquetas, marcar hecho y archivar, con snapshot para **Deshacer**. Modo selección en Tareas, Biblioteca, hub de proyecto y Revisión semanal.
 - [x] **Revisión semanal** guiada en la web (`#semanal`: KPIs, vencidas, para revisar, estancadas, sin proyecto, salud de proyectos y logros, accionables en el lugar; "Completar revisión") y resumen semanal por Telegram (`/semanal` y cron `WEEKLY_REVIEW_CRON`, domingos 18:00 por defecto).
 
-### Etapa 4 — Pulido
+### Etapa 4 — Identidad y experiencia móvil
+
+- [x] Aplicar la propuesta provisional M2 Esfera. La PWA usa ocho franjas, el favicon usa tres y las fuentes Inter y Space Grotesk se sirven localmente.
+- [ ] Validar la instalación, los íconos y la legibilidad de ambos temas en Android, en orientación horizontal y vertical.
+- [ ] Revisar el símbolo a tamaños pequeños antes de definir la identidad final. Actualizar el avatar de Telegram cuando se apruebe.
+
 
 - [ ] Pulido PWA y móvil (gestos, offline más rico, compartir hacia Silo).
-- [ ] Identidad visual definitiva.
 - [ ] Mejoras operativas (monitoreo, mantenimiento de índices, herramientas de limpieza).
+
+
+## Próximas entregas · 16 de diciembre de 2026
+
+Las integraciones de esta sección todavía no están disponibles en la rama principal.
+
+### Prioridad 1 · Conexiones estables y permisos
+
+- [ ] Incorporar a la rama principal el código y las pruebas de los conectores, el asistente y las automatizaciones. Verificar que una instalación limpia permita usar estas funciones.
+- [ ] Resolver la caducidad de siete días de OAuth en modo de prueba. Revisar los requisitos de Google para pasar a producción, renovar las autorizaciones y comprobar el acceso al octavo día.
+- [ ] Separar los permisos de escritura de Calendar y Gmail. Validar la edición de un evento de prueba y la creación de un borrador sin envío. Confirmar que denegar un permiso no interrumpa la lectura.
+- [ ] Detectar autorizaciones vencidas o revocadas por cuenta y ofrecer reconexión sin afectar las demás.
+- [ ] Verificar aislamiento entre Personal y Trabajo en la web, Telegram, el historial y los avisos programados.
+
+### Prioridad 2 · Asistente y organización diaria
+
+- [ ] Extender los filtros de fecha a Telegram, Mapa y búsqueda híbrida. Aplicarlos antes de paginar y respetar la zona horaria del servidor.
+- [ ] Ampliar la búsqueda de Gmail más allá de los cinco mensajes recientes por cuenta. Indicar cuándo se usó un extracto o se omitieron mensajes y permitir cargar más conversaciones.
+- [ ] Mejorar la continuidad de las repreguntas y las consultas que combinan notas, correos y eventos. Conservar referencias a las fuentes y pedir confirmación antes de modificar datos.
+- [ ] Completar la sincronización de Calendar con proyectos y tareas de Silo. Resolver cambios simultáneos, cancelaciones y recurrencias sin duplicar recordatorios.
+- [ ] Validar los resúmenes y avisos programados durante una semana. Probar silencios, reintentos, reinicios y prevención de duplicados con los informes existentes.
+- [ ] Probar el dashboard en una tablet Android real. Revisar dictado, lectura, pantalla completa, modo nocturno y recuperación al perder conexión.
+
+### Prioridad 3 · Conocimiento y voz
+
+- [ ] Permitir elegir carpetas de Drive para indexar documentos y PDF. Actualizar solo archivos modificados, citar el original y retirar el contenido si se pierde el acceso.
+- [ ] Medir consumo de RAM, tiempos de respuesta y uso de IA por servicio. Implementar límites configurables antes de ampliar la indexación.
+- [ ] Evaluar una aplicación Android con activación por voz. Medir batería y compatibilidad con el asistente del dispositivo antes de habilitar escucha en segundo plano.
+
+Google Tasks y Home Assistant quedan fuera del alcance actual.
