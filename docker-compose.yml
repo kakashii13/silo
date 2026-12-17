@@ -1,4 +1,4 @@
-# Silo — stack para Docker Compose / Dockge (/opt/stacks/silo)
+# Silo — Docker Compose
 # Límites de memoria y configuración de PostgreSQL.
 name: silo
 
