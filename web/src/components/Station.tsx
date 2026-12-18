@@ -1,7 +1,8 @@
 import { MailExplorer } from './MailExplorer';
 import { Summary } from './Summary';
 import { AskExtras, CombineControls, useCombine } from './CombinedAsk';
-import type { AskReference } from '../lib/types';
+import type { AskInsight, AskReference } from '../lib/types';
+import { AskInsights } from './AskInsights';
 import { spokenSummary } from '../../../src/summary';
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Volume2 } from 'lucide-react';
@@ -72,7 +73,7 @@ function Voice() {
   const [sources, setSources] = useState<WorkspaceRow[]>([]);
   const [allow, setAllow] = useState(false);
   const combine = useCombine();
-  const [extras, setExtras] = useState<{ references?: AskReference[]; warnings?: string[] }>({});
+  const [extras, setExtras] = useState<{ references?: AskReference[]; warnings?: string[]; insights?: AskInsight[]; area?: 'work' | 'personal' | 'all' }>({});
   const [text, setText] = useState('');
   const [answer, reply] = useState('');
   const [busy, setBusy] = useState(false);
@@ -119,7 +120,7 @@ function Voice() {
       if (ask) {
         setAllow(false);
         const askedScope = scope;
-        const result = await post<{ answer: string; rows?: WorkspaceRow[]; references?: AskReference[]; warnings?: string[] }>('/ask', {
+        const result = await post<{ answer: string; rows?: WorkspaceRow[]; references?: AskReference[]; warnings?: string[]; insights?: AskInsight[] }>('/ask', {
           question: text,
           previous: history[0] && Date.now() - history[0].at < 600000 ? history[0].question : '',
           area: scope,
@@ -128,7 +129,7 @@ function Voice() {
         });
         if (askedScope !== scopeRef.current) return;
         reply(result.answer);
-        setExtras({ references: result.references, warnings: result.warnings });
+        setExtras({ references: result.references, warnings: result.warnings, insights: result.insights, area: askedScope });
         if (saved?.enabled) await refreshMemory(undefined,false);
         else remember((old) => [{ question: text, answer: result.answer, at: Date.now() }, ...old].slice(0, 6));
         setText('');
@@ -270,7 +271,7 @@ function Voice() {
         </details>
       )}
       <div className="max-h-96 overflow-auto break-words" aria-live="polite">
-        {busy ? 'Procesando…' : <Summary text={answer} />}
+        {busy ? 'Procesando…' : extras.insights?.length ? <AskInsights insights={extras.insights} area={extras.area ?? 'all'} /> : <Summary text={answer} />}
       </div>
       {!busy && answer && <AskExtras references={extras.references} warnings={extras.warnings} />}
       {sources.length > 0 && (

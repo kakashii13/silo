@@ -60,3 +60,11 @@ Se muestran hasta cuatro resultados por fuente en consultas breves y hasta ocho 
 ### Sprint 2.4
 
 La selección pondera coincidencias, vencimientos, prioridad y cercanía temporal dentro de los resultados recuperados. La síntesis comprueba el formato y la existencia de cada cita, no su exactitud semántica. Si falla la validación se permite una segunda generación con el mismo contexto. En Sistema se separan los tokens de combined_initial y combined_retry. Los eventos combined.valid y combined.failed miden tiempo acumulado, cantidad de registros, citas distintas o etapa del fallo sin incluir texto.
+
+### Sprint 2.5 · Contexto operativo
+
+En Hoy y Buscar, combiná fuentes con IA. Cada tarjeta agrupa hechos, inferencias, propuestas y compromisos por ámbito y proyecto. Se usan la asignación del ítem y los nombres y alias de proyectos activos. Cuando falta proyecto, la IA puede proponer una organización o cliente mencionado literalmente en la evidencia. Un posible cierre es una estimación. Ninguna tarjeta cambia los originales.
+
+**Crear tarea** permite revisar título, proyecto y prioridad antes de confirmar. **Corregir** guarda proyecto, estado y prioridad si está activa la memoria del ámbito. Se conservan hasta 200 correcciones cifradas por perfil y ámbito. Se aplican al mismo tipo de punto y conjunto de fuentes. Pueden dejar de coincidir si cambian los registros o la clasificación. Se pueden borrar individualmente o al limpiar o desactivar la memoria. Un cambio en los vínculos de Google también invalida las correcciones.
+
+En consultas combinadas se filtran patrones comunes de DNI, CUIT, correo, teléfono y nombres precedidos por ciertos roles antes de la síntesis. Se omiten enlaces, remitentes e identificadores de cuenta del contexto del modelo. El filtro no garantiza anonimato. Los enlaces originales de las fuentes pueden identificar la cuenta. Para datos sensibles, evitá activar la IA y marcá las capturas privadas.

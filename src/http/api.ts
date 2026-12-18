@@ -1,3 +1,4 @@
+import {operationalChange} from '../operational.js';
 import {combinedAnswer,combinedPlan,combinedInput} from '../combined.js';
 import { memory, memoryChange } from '../conversation.js';
 import {draftSource,linkedAccounts} from './google.js';
@@ -756,6 +757,18 @@ export function createApiApp(s: WebServices): Hono<Env> {
     const change = memoryChange.safeParse(await readJson(c));
     if (!change.success) return badRequest(c,'Preferencias inválidas');
     return c.json(await session.change(change.data));
+  });
+  api.post('/operational',async c=>{
+    c.header('Cache-Control','private, no-store');
+    const identity=c.get('identity');
+    if(identity.method==='none')return c.json({error:'Requiere autenticación'},403);
+    const parsed=operationalChange.safeParse(await readJson(c));
+    if(!parsed.success)return badRequest(c,'Corrección inválida');
+    const change=parsed.data;
+    if('projectId' in change && change.projectId && !(await s.store.listProjects(true)).some(p=>p.id===change.projectId&&p.scope===change.scope))
+      return badRequest(c,'Proyecto fuera de ámbito');
+    const saved=await memory(s.store,googleOwner(identity),change.area).correct(change);
+    return saved?c.json({ok:true}):c.json({error:'Activá la memoria del ámbito para guardar correcciones'},409);
   });
   api.post('/prepare-draft',async c=>{
     const parsed=z.object({account:z.string(),accountId:z.string().min(1),scope:z.enum(['personal','work']),messageId:z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),consent:z.literal(true)}).safeParse(await readJson(c));

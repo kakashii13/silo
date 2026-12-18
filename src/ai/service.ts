@@ -13,7 +13,7 @@ export interface AiFile {
   filename?: string;
 }
 
-const combinedSchema=z.object({points:z.array(z.object({text:z.string(),refs:z.array(z.number().int()),proposal:z.boolean()}))});
+const combinedSchema=z.object({points:z.array(z.object({text:z.string(),refs:z.array(z.number().int()),kind:z.enum(['fact','inference','proposal','commitment']),status:z.enum(['pending','possibly_resolved','unknown']),priority:z.enum(['high','normal','low']),organization:z.string()}))});
 export interface ChatRequest {
   combined?: 'initial'|'retry';
   system: string;

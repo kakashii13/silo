@@ -123,6 +123,7 @@ El detalle de las entregas sigue abajo. La planificación diaria y la detección
 - [ ] Extender los filtros de fecha a Telegram, Mapa y búsqueda híbrida. Aplicarlos antes de paginar y respetar la zona horaria del servidor.
 - [x] Ampliar la búsqueda de Gmail más allá de los cinco mensajes recientes por cuenta. Indicar cuándo se usó un extracto o se omitieron mensajes y permitir cargar más conversaciones.
 - [x] Memoria voluntaria por ámbito, historial cifrado compartido entre web y Telegram, repreguntas y preferencias de estilo. Ver [uso y límites](GOOGLE.md).
+- [x] Sprint 2.5 · Agrupar respuestas combinadas con IA por proyecto, distinguir compromisos e inferencias, corregir estados en memoria cifrada y confirmar la creación de tareas desde la web.
 - [x] Combinar notas, tareas, correos, eventos y metadatos de Drive con referencias en Hoy, Buscar y Telegram. Las sugerencias son de solo lectura.
 - [ ] Completar la sincronización de Calendar con proyectos y tareas de Silo. Resolver cambios simultáneos, cancelaciones y recurrencias sin duplicar recordatorios.
 - [ ] Validar los resúmenes y avisos programados durante una semana. Probar silencios, reintentos, reinicios y prevención de duplicados con los informes existentes.

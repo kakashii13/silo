@@ -1,4 +1,5 @@
 import { Summary } from '../components/Summary';
+import { AskInsights } from '../components/AskInsights';
 import { AskExtras, CombineControls, useCombine } from '../components/CombinedAsk';
 import {WorkspacePanel} from '../components/Station';
 import { useDates } from '../components/Dates';
@@ -205,7 +206,7 @@ export function Buscar() {
               <span>Usar IA esta vez. Envía la pregunta y texto de las fuentes consultadas (incluido Google) al proveedor de IA. Esta opción se aplica a Google y a consultas combinadas. Las preguntas solo sobre notas usan IA automáticamente.</span>
             </label>
           </div>
-          <AskPanel answer={answer} asking={asking} error={askError} />
+          <AskPanel answer={answer} asking={asking} error={askError} area={scope} />
         </>
       ) : (
         <>
@@ -241,7 +242,7 @@ export function Buscar() {
   );
 }
 
-function AskPanel({ answer, asking, error }: { answer: typeof initial.answer; asking: boolean; error: string | null }) {
+function AskPanel({ answer, asking, error, area }: { answer: typeof initial.answer; asking: boolean; error: string | null; area: 'work' | 'personal' | 'all' }) {
   if (asking)
     return (
       <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-4 text-sm text-fg-2">
@@ -256,7 +257,7 @@ function AskPanel({ answer, asking, error }: { answer: typeof initial.answer; as
   return (
     <div className="rounded-2xl border border-line bg-surface p-5">
       <div className="mb-3 text-[0.8rem] font-medium text-fg-3">{answer.question}</div>
-      {!answer.sources.length ? <Summary text={answer.answer} /> : <div className="text-[0.98rem] leading-relaxed whitespace-pre-wrap text-fg">
+      {answer.insights?.length ? <AskInsights insights={answer.insights} area={area} /> : !answer.sources.length ? <Summary text={answer.answer} /> : <div className="text-[0.98rem] leading-relaxed whitespace-pre-wrap text-fg">
         {parts.map((part, i) => {
           const m = /^\[(\d+)\]$/.exec(part);
           const src = m ? byN.get(Number(m[1])) : undefined;

@@ -1,3 +1,4 @@
+import {redact,type Change,type Correction} from './operational.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Store } from './domain.js';
@@ -11,7 +12,7 @@ export const memoryChange = z.discriminatedUnion('action', [
 ]);
 import type {Plan} from './combined.js';
 type Turn = {combined?:Plan;id:string; at:number; question:string; answer:string; source:'google'|'notes'; channel:'web'|'telegram'};
-type State = {enabled:boolean; style:'normal'|'brief'|'detail'; turns:Turn[]; revision:string; links:string};
+type State = {corrections?:Correction[];enabled:boolean; style:'normal'|'brief'|'detail'; turns:Turn[]; revision:string; links:string};
 export const isFollowUp = (text: string) =>
   /^(?:¿?y\b|¿?cu[aá]l|¿?qui[eé]n|¿?qu[eé] pasa|de es|resum[ií]|redact[aá]|prepar[aá]|respond[eé]|(?:el|la) (?:primer|segund|tercer)|ampli[aá]|explic[aá]|contame m[aá]s)/i.test(text.trim());
 const empty = (): State => ({enabled:false,style:'normal',turns:[],revision:'',links:''});
@@ -39,6 +40,7 @@ export function memory(store: Store, owner:string, area:Area) {
     if (state.links !== links) {
       state.turns = state.turns.filter(t=>t.source !== 'google');
       state.links = links;
+      state.corrections=[];
     }
     return state;
   }
@@ -46,6 +48,20 @@ export function memory(store: Store, owner:string, area:Area) {
   const view = ({enabled,style,turns}:State) => ({available,enabled,style,turns});
   return {
     available,
+    async corrections() {
+      const state=await load();
+      return state.enabled ? state.corrections??[] : [];
+    },
+    async correct(change:Change){
+      return serial(name,async()=>{
+        const state=await load();
+        if(!state.enabled || change.area!==area)return false;
+        const rest=(state.corrections??[]).filter(x=>x.key!==change.key||x.scope!==change.scope);
+        state.corrections='forget' in change?rest:[change,...rest].slice(0,200);
+        await save(state);
+        return true;
+      });
+    },
     async read() { return view(await load()); },
     async change(change:z.infer<typeof memoryChange>) {
       if (!available) throw new Error('Memoria no disponible');
@@ -57,6 +73,7 @@ export function memory(store: Store, owner:string, area:Area) {
           if (!change.enabled) state.turns = [];
         } else if (change.action === 'clear') state.turns = [];
         else state.turns = state.turns.filter(t=>t.id!==change.id);
+        if(!state.enabled || change.action==="clear")state.corrections=[];
         state.revision = randomUUID();
         await save(state);
         return view(state);
@@ -93,7 +110,7 @@ export function memory(store: Store, owner:string, area:Area) {
           await serial(name,async()=>{
             const current = await load();
             if (!current.enabled || current.revision!==state.revision || current.links!==state.links) return;
-            const turn:Turn = {...(combined?{combined}:{}),id:randomUUID(),at:now.getTime(),channel,source,question:question.slice(0,1000),
+            const turn:Turn = {...(combined?{combined:{...combined,topic:redact(combined.topic)}}:{}),id:randomUUID(),at:now.getTime(),channel,source,question:(combined?redact(question):question).slice(0,1000),
               answer:answer.length>6000 ? answer.slice(0,6000)+'… [respuesta recortada]' : answer};
             current.turns = [turn,...current.turns].sort((a,b)=>b.at-a.at).slice(0,20);
             await save(current);

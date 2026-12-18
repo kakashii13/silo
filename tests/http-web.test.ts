@@ -1174,3 +1174,11 @@ it('combina sin IA, sin caché y valida las fuentes',async()=>{
  expect(await res.json()).toMatchObject({references:[{n:1,title:'Atlas'}]});
  expect(ai.answerCalls).toHaveLength(0);
 });
+
+it('rechaza proyectos cruzados y exige memoria para las correcciones',async()=>{
+ const {app,store}=setup({mode:'token',token:TOKEN});
+ const project=await store.createProject({scope:'personal',name:'Demo',slug:'demo',aliases:[]});
+ const save=(projectId:string|null)=>app.request('/api/operational',authed(json('POST',{area:'work',scope:'work',key:'a'.repeat(64),priority:'low',status:'resolved',projectId})));
+ expect((await save(project.id)).status).toBe(400);
+ expect((await save(null)).status).toBe(409);
+});
