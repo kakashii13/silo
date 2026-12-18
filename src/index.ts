@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createAiService } from './ai/service.js';
 import { BOT_COMMANDS, createBot, setupBot } from './bot/bot.js';
 import { Ingestor } from './bot/ingest.js';
+import { Api } from 'grammy';
 import { TelegramMessenger } from './bot/telegram-messenger.js';
 import { loadConfig, scheduleConfigFrom } from './config.js';
 import { runMigrations } from './db/migrate.js';
@@ -44,7 +45,8 @@ async function main(): Promise<void> {
   const store = new PgStore(pool);
   const ai = createAiService(config, logger);
   const bot = createBot(config);
-  const messenger = new TelegramMessenger(bot.api, logger);
+  // El envío debe vencer antes de la reserva de dos minutos, sin afectar el long polling.
+  const messenger = new TelegramMessenger(new Api(config.TELEGRAM_BOT_TOKEN, { timeoutSeconds: 45 }), logger);
   const now = () => new Date();
   const schedule = scheduleConfigFrom(config);
   const chatId = config.ALLOWED_TELEGRAM_USER_ID; // en chats privados, chat_id == user_id
