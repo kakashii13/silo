@@ -87,16 +87,34 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
 - [ ] Mejoras operativas (monitoreo, mantenimiento de índices, herramientas de limpieza).
 
 
-## Próximas entregas · 16 de diciembre de 2026
+## Próximas entregas · 17 de diciembre de 2026
 
-Las integraciones de esta sección todavía no están disponibles en la rama principal.
+Las integraciones y sus pruebas están en main desde el commit 35ff52a. La [auditoría de estabilidad](AUDITORIA-2026-12-17.md) incluye evidencia y pruebas de aceptación.
+
+### Sprint 1 · Consolidación
+
+- [x] La suite completa (364 pruebas) pasó en local con PostgreSQL 17.
+- [x] La aplicación OAuth pasó a producción en Google Auth Platform. Tres cuentas se volvieron a autorizar y Google no informó caducidad semanal.
+- [ ] Comprobar el acceso de las tres cuentas al octavo día desde la reautorización.
+- [x] Ellie ejecuta la imagen del commit dea1bc1, compilada desde un archivo limpio de Git. El ciclo de dispatch-reminders iniciado a las 21:29 del 17 de diciembre terminó correctamente.
+- [ ] Confirmar en producción que un envío lento a Telegram no supere la reserva de recordatorios (2 min) ni la de resúmenes (3 min). El cliente del mensajero corta las llamadas a los 45 segundos.
+
+### Versión 1.0 · Orden de cierre
+
+- [x] Renovar sin ampliar los servicios elegidos y comprobar las cuatro combinaciones de escritura de Gmail y Calendar.
+- [x] Verificar con pruebas automatizadas el cambio de ámbito en consultas, repreguntas, borradores y avisos con dos cuentas de prueba.
+- [x] Simular fallos de Telegram y reinicios, comprobar el reintento y evitar duplicar el historial web.
+- [ ] Registrar consumo y latencia por operación antes de ampliar la indexación.
+- [ ] Comprobar durante una semana las entregas reales y la ausencia de duplicados en ambos canales.
+
+El detalle de las entregas sigue abajo. La planificación diaria y la detección de compromisos quedan para después de validar esta base.
 
 ### Prioridad 1 · Conexiones estables y permisos
 
-- [ ] Incorporar a la rama principal el código y las pruebas de los conectores, el asistente y las automatizaciones. Verificar que una instalación limpia permita usar estas funciones.
-- [ ] Resolver la caducidad de siete días de OAuth en modo de prueba. Revisar los requisitos de Google para pasar a producción, renovar las autorizaciones y comprobar el acceso al octavo día.
-- [ ] Separar los permisos de escritura de Calendar y Gmail. Validar la edición de un evento de prueba y la creación de un borrador sin envío. Confirmar que denegar un permiso no interrumpa la lectura.
-- [ ] Detectar autorizaciones vencidas o revocadas por cuenta y ofrecer reconexión sin afectar las demás.
+- [ ] Validar las integraciones en una instalación nueva con cuentas de prueba.
+- [ ] Resolver la caducidad de siete días de OAuth en modo de prueba. La aplicación ya está en producción y las tres cuentas se renovaron. Falta comprobar el acceso al octavo día.
+- [ ] Validar en Google con permisos independientes la edición de un evento de prueba y la creación de un borrador sin envío. Confirmar que denegar un permiso no interrumpa la lectura.
+- [x] Detectar autorizaciones vencidas o revocadas por cuenta y ofrecer reconexión sin afectar las demás.
 - [ ] Verificar aislamiento entre Personal y Trabajo en la web, Telegram, el historial y los avisos programados.
 
 ### Prioridad 2 · Asistente y organización diaria
