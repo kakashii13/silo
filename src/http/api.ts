@@ -44,6 +44,7 @@ import { endOfDay, parseLocalDateTime, QUICK_DATE_OPTIONS, resolveQuickDate, sta
 import { passesCsrfCheck, type AuthIdentity, type WebAuthenticator } from './auth.js';
 
 export interface WebServices {
+  system?: (identity: AuthIdentity) => Promise<Record<string,unknown>>;
   auth: WebAuthenticator;
   store: Store;
   ai: AiService;
@@ -290,6 +291,13 @@ export function createApiApp(s: WebServices): Hono<Env> {
   });
 
   // ------------------------------------------------------------------ Resumen
+  api.get('/system', async c => {
+    c.header('Cache-Control','private, no-store');
+    const identity = c.get('identity');
+    if (identity.method === 'none') return c.json({error:'Requiere autenticación'},403);
+    if (!s.system) return c.json({error:'Métricas no disponibles'},503);
+    return c.json(await s.system(identity));
+  });
   api.route('/google', googleRoutes(s.store));
   api.get('/overview', async (c) => {
     const scopeParam = c.req.query('scope');

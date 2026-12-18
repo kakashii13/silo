@@ -1126,3 +1126,12 @@ describe('Permisos de Google por cuenta', () => {
     },
   );
 });
+
+it('protege el informe de sistema incluso con la web sin autenticación', async () => {
+  const {app} = setup({ mode:'token',token:TOKEN });
+  expect((await app.request('/api/system')).status).toBe(401);
+  expect((await setup({mode:'none'}).app.request('/api/system')).status).toBe(403);
+  const res = await app.request('/api/system',authed());
+  expect(res.status).toBe(503);
+  expect(res.headers.get('cache-control')).toContain('no-store');
+});

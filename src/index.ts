@@ -1,3 +1,5 @@
+import { saveMetric } from './ai/usage.js';
+import { systemReport } from './http/system.js';
 import { runBriefs, runReminderTick } from './reminders/briefs.js';
 import { readFile } from 'node:fs/promises';
 import { createAiService } from './ai/service.js';
@@ -43,7 +45,9 @@ async function main(): Promise<void> {
   if (applied.length) logger.info({ applied }, 'Migraciones aplicadas');
 
   const store = new PgStore(pool);
-  const ai = createAiService(config, logger);
+  const ai = createAiService(config, logger, metric => saveMetric(pool,metric).catch(() => {
+    logger.warn('No se pudo registrar el consumo de IA');
+  }));
   const bot = createBot(config);
   // El envío debe vencer antes de la reserva de dos minutos, sin afectar el long polling.
   const messenger = new TelegramMessenger(new Api(config.TELEGRAM_BOT_TOKEN, { timeoutSeconds: 45 }), logger);
@@ -145,6 +149,10 @@ async function main(): Promise<void> {
       version: VERSION,
       web: {
         auth: webAuth,
+        system: identity => systemReport(pool, store, identity, {
+          root: config.DATA_DIR, retentionDays: config.BACKUP_RETENTION_DAYS,
+          healthy: () => queue.healthy(), telegram: !!config.TELEGRAM_BOT_TOKEN,
+        }),
         store,
         ai,
         messenger,

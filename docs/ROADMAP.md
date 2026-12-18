@@ -104,7 +104,8 @@ Las integraciones y sus pruebas están en main desde el commit 35ff52a. La [audi
 - [x] Renovar sin ampliar los servicios elegidos y comprobar las cuatro combinaciones de escritura de Gmail y Calendar.
 - [x] Verificar con pruebas automatizadas el cambio de ámbito en consultas, repreguntas, borradores y avisos con dos cuentas de prueba.
 - [x] Simular fallos de Telegram y reinicios, comprobar el reintento y evitar duplicar el historial web.
-- [ ] Registrar consumo y latencia por operación antes de ampliar la indexación.
+- [x] Consultar recursos, respaldos, permisos registrados, entregas y consumo estimado de IA en [Sistema](SISTEMA.md).
+- [ ] Medir latencia por operación y contrastar la estimación con la facturación antes de ampliar la indexación.
 - [ ] Comprobar durante una semana las entregas reales y la ausencia de duplicados en ambos canales.
 
 El detalle de las entregas sigue abajo. La planificación diaria y la detección de compromisos quedan para después de validar esta base.

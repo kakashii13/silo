@@ -49,6 +49,7 @@ import { Revisar } from './views/Revisar';
 import { Semanal } from './views/Semanal';
 
 // La página de ítem (Markdown/GFM) se carga aparte para mantener liviano el bundle inicial.
+const SystemPanel = lazy(() => import('./components/SystemPanel').then((m) => ({ default: m.SystemPanel })));
 const ItemPage = lazy(() => import('./views/ItemPage').then((m) => ({ default: m.ItemPage })));
 
 // Mismo orden que VIEW_KEYS: los atajos 1–7 siguen este listado.
@@ -241,15 +242,69 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
     return () => window.removeEventListener('keydown', onKey);
   }, [captureOpen, setCaptureOpen, openCreateModal]);
 
-  const settings=useRef<HTMLDialogElement>(null);
+  const settings = useRef<HTMLDialogElement>(null);
+  const [settingsTab, setSettingsTab] = useState<'google' | 'system'>('google');
   const wide =
     route.name === 'mapa' ? 'max-w-[1400px]' : route.name === 'hoy' || route.name === 'biblioteca' || route.name === 'proyecto' || route.name === 'semanal' ? 'max-w-5xl' : 'max-w-3xl';
 
   return (
     <div className="min-h-dvh md:pl-60">
-      <dialog id="workspace-settings" ref={settings} className="m-auto w-[min(92vw,36rem)] rounded-2xl bg-surface p-4 text-fg backdrop:bg-black/60">
-        <div className="mb-3 flex justify-between"><strong>Configuración</strong><button onClick={()=>settings.current?.close()}>Cerrar ×</button></div>
-        <Google key={app.scope}/>
+      <dialog
+        id="workspace-settings"
+        ref={settings}
+        aria-labelledby="workspace-settings-title"
+        onClose={() => setSettingsTab('google')}
+        className="m-auto max-h-[min(88dvh,46rem)] w-[min(94vw,40rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-4 text-fg backdrop:bg-black/60"
+      >
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 id="workspace-settings-title" className="text-base font-semibold">Configuración</h2>
+          <IconButton icon={X} size="sm" label="Cerrar" onClick={() => settings.current?.close()} />
+        </div>
+        <div
+          role="tablist"
+          aria-label="Secciones de configuración"
+          className="mb-3 inline-flex rounded-[10px] border border-line bg-surface-2 p-0.5"
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+            e.preventDefault();
+            const next = e.key === 'Home' ? 'google' : e.key === 'End' ? 'system' : settingsTab === 'google' ? 'system' : 'google';
+            setSettingsTab(next);
+            document.getElementById(`settings-tab-${next}`)?.focus();
+          }}
+        >
+          {(
+            [
+              ['google', 'Google'],
+              ['system', 'Sistema'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              id={`settings-tab-${key}`}
+              type="button"
+              role="tab"
+              aria-selected={settingsTab === key}
+              aria-controls={`settings-panel-${key}`}
+              tabIndex={settingsTab === key ? 0 : -1}
+              onClick={() => setSettingsTab(key)}
+              className={
+                'h-7 rounded-lg px-3 text-[0.82rem] font-medium transition-colors ' +
+                (settingsTab === key ? 'bg-surface text-fg shadow-sm ring-1 ring-line' : 'text-fg-3 hover:text-fg')
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div id={`settings-panel-${settingsTab}`} role="tabpanel" aria-labelledby={`settings-tab-${settingsTab}`} tabIndex={0} className="min-w-0 focus-visible:outline-none">
+          {settingsTab === 'google' ? (
+            <Google key={app.scope} />
+          ) : (
+            <Suspense fallback={<Loading label="Cargando sistema…" />}>
+              <SystemPanel />
+            </Suspense>
+          )}
+        </div>
       </dialog>
       {/* Sidebar (desktop) */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-line bg-canvas px-3 py-4 md:flex" aria-label="Navegación principal">

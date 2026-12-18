@@ -1,3 +1,4 @@
+import { measure, type Recorder } from './usage.js';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { embed, embedMany, generateText, Output, type EmbeddingModel, type LanguageModel, type ModelMessage } from 'ai';
@@ -163,7 +164,7 @@ export async function withModelFallback<T, M = LanguageModel>(
   throw new Error(`withModelFallback: sin resultado para ${operation}`);
 }
 
-export function createAiService(config: Config, logger: Logger): AiService {
+export function createAiService(config: Config, logger: Logger, record?: Recorder): AiService {
   let chatModels: NamedModel[];
   let embeddingModel: EmbeddingModel;
   let embedOptions: (purpose: 'document' | 'query') => { providerOptions?: Record<string, Record<string, string | number>> };
@@ -201,6 +202,7 @@ export function createAiService(config: Config, logger: Logger): AiService {
 
   const multimodal = provider === 'gemini';
 
+  const embeddingName = provider === 'gemini' ? config.GEMINI_EMBEDDING_MODEL : config.OLLAMA_EMBEDDING_MODEL;
   function timeoutFor(req: ChatRequest): number {
     return req.files?.length ? Math.max(config.LLM_TIMEOUT_MS, MULTIMODAL_MIN_TIMEOUT_MS) : config.LLM_TIMEOUT_MS;
   }
@@ -228,8 +230,8 @@ export function createAiService(config: Config, logger: Logger): AiService {
     async classify(req) {
       return withModelFallback(
         chatModels,
-        async (model) => {
-          const result = await generateText({
+        async (model, name) => {
+          const result = await measure(record, provider, name, 'classify', () => generateText({
             model,
             system: req.system,
             messages: toMessages(req),
@@ -237,7 +239,7 @@ export function createAiService(config: Config, logger: Logger): AiService {
             temperature: 0.2,
             maxRetries: 0,
             abortSignal: AbortSignal.timeout(timeoutFor(req)),
-          });
+          }));
           return result.output;
         },
         logger,
@@ -248,8 +250,8 @@ export function createAiService(config: Config, logger: Logger): AiService {
     async interpretEdit(req) {
       return withModelFallback(
         chatModels,
-        async (model) => {
-          const result = await generateText({
+        async (model, name) => {
+          const result = await measure(record, provider, name, 'interpretEdit', () => generateText({
             model,
             system: req.system,
             messages: toMessages(req),
@@ -257,7 +259,7 @@ export function createAiService(config: Config, logger: Logger): AiService {
             temperature: 0,
             maxRetries: 0,
             abortSignal: AbortSignal.timeout(timeoutFor(req)),
-          });
+          }));
           return result.output;
         },
         logger,
@@ -268,15 +270,15 @@ export function createAiService(config: Config, logger: Logger): AiService {
     async answer(req) {
       return withModelFallback(
         chatModels,
-        async (model) => {
-          const result = await generateText({
+        async (model, name) => {
+          const result = await measure(record, provider, name, 'answer', () => generateText({
             model,
             system: req.system,
             messages: toMessages(req),
             temperature: 0.3,
             maxRetries: 0,
             abortSignal: AbortSignal.timeout(timeoutFor(req)),
-          });
+          }));
           return result.text.trim();
         },
         logger,
@@ -288,13 +290,13 @@ export function createAiService(config: Config, logger: Logger): AiService {
       const value = `${prefixFor(purpose)}${text}`.slice(0, MAX_EMBED_CHARS).trim();
       if (!value) return null;
       try {
-        const { embedding } = await embed({
+        const { embedding } = await measure(record, provider, embeddingName, 'embed-' + purpose, () => embed({
           model: embeddingModel,
           value,
           maxRetries: 1,
           abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
           ...embedOptions(purpose),
-        });
+        }));
         if (embedding.length !== EMBEDDING_DIMENSIONS) {
           logger.warn(
             { got: embedding.length, expected: EMBEDDING_DIMENSIONS },
@@ -318,13 +320,13 @@ export function createAiService(config: Config, logger: Logger): AiService {
           .filter((b) => b.value);
         if (batch.length === 0) continue;
         try {
-          const { embeddings } = await embedMany({
+          const { embeddings } = await measure(record, provider, embeddingName, 'embed-' + purpose, () => embedMany({
             model: embeddingModel,
             values: batch.map((b) => b.value),
             maxRetries: 1,
             abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
             ...embedOptions(purpose),
-          });
+          }));
           batch.forEach((b, j) => {
             const vec = embeddings[j];
             if (vec && vec.length === EMBEDDING_DIMENSIONS) out[b.idx] = vec;
