@@ -55,4 +55,8 @@ En Telegram, indicá «personal» o «de trabajo» en la consulta. Sin ámbito, 
 
 En Hoy o Buscar → Preguntar, activá **Combinar fuentes**, elegí al menos dos y, si querés, indicá un tema o proyecto. En Telegram, probá «¿Qué dicen mis notas y correos sobre Atlas?». Para pedir una síntesis al proveedor de IA, usá la casilla o escribí `/preguntar con ia: notas y correos sobre Atlas`. Cada consulta requiere su propia autorización para usar IA.
 
-Se muestran hasta cuatro resultados por fuente, con extractos de Gmail y solo metadatos de Drive. Las notas se filtran por actualización y las tareas por vencimiento. Sin fechas, Calendar cubre los últimos 30 días y los próximos 14. Las sugerencias no ejecutan acciones. La memoria opcional puede guardar la respuesta cifrada.
+Se muestran hasta cuatro resultados por fuente en consultas breves y hasta ocho en consultas complejas o de planificación, con extractos de Gmail y solo metadatos de Drive. Las notas se filtran por actualización y las tareas por vencimiento. Sin fechas, Calendar cubre los últimos 30 días y los próximos 14. Las sugerencias no ejecutan acciones. La memoria opcional puede guardar la respuesta cifrada.
+
+### Sprint 2.4
+
+La selección pondera coincidencias, vencimientos, prioridad y cercanía temporal dentro de los resultados recuperados. La síntesis comprueba el formato y la existencia de cada cita, no su exactitud semántica. Si falla la validación se permite una segunda generación con el mismo contexto. En Sistema se separan los tokens de combined_initial y combined_retry. Los eventos combined.valid y combined.failed miden tiempo acumulado, cantidad de registros, citas distintas o etapa del fallo sin incluir texto.

@@ -155,7 +155,7 @@ export function setupBot(bot: Bot, s: BotServices): void {
     const previous = session.enabled ? session.previous : lastQuestion;
     const plan=combinedPlan(clean) ?? session.combined;
     if(plan && ctx.chat?.type==='private'){
-      const result=await combinedAnswer(store,owner??'',area,clean,plan,s.now(),config.TIMEZONE,/^con ia[: ]/i.test(question)?s.ai:undefined,session.style);
+      const result=await combinedAnswer(store,owner??'',area,clean,plan,s.now(),config.TIMEZONE,/^con ia[: ]/i.test(question)?s.ai:undefined,session.style,s.logger);
       if(result.references.length) await session.remember([result.answer,...result.references.map(r=>'['+r.n+'] '+r.title)].join('\n'),plan.services.some(k=>k!=='notes'&&k!=='tasks')?'google':'notes',plan);
       lastQuestion=''; lastTime=Date.now(); lastArea=area;
       const base=process.env.GOOGLE_REDIRECT_URI;

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { measure, type Recorder } from './usage.js';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
@@ -12,7 +13,9 @@ export interface AiFile {
   filename?: string;
 }
 
+const combinedSchema=z.object({points:z.array(z.object({text:z.string(),refs:z.array(z.number().int()),proposal:z.boolean()}))});
 export interface ChatRequest {
+  combined?: 'initial'|'retry';
   system: string;
   user: string;
   files?: AiFile[];
@@ -269,10 +272,11 @@ export function createAiService(config: Config, logger: Logger, record?: Recorde
 
     async answer(req) {
       return withModelFallback(
-        chatModels,
+        req.combined==='retry' ? chatModels.slice(-1) : chatModels,
         async (model, name) => {
-          const result = await measure(record, provider, name, 'answer', () => generateText({
+          const result = await measure(record, provider, name, req.combined ? 'combined_'+req.combined : 'answer', () => generateText({
             model,
+            ...(req.combined && provider==='gemini' ? {output:Output.object({schema:combinedSchema,name:'silo_combined'})} : {}),
             system: req.system,
             messages: toMessages(req),
             temperature: 0.3,

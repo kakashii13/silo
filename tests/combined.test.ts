@@ -58,13 +58,11 @@ it("detecta fuentes y tema sin desviar consultas simples", () => {
 });
 it("excluye privados y otros ámbitos incluso del prompt", async () => {
   const { ai, ask } = await setup();
-  const answer = vi
-    .spyOn(ai, "answer")
-    .mockResolvedValue(
-      JSON.stringify({
-        points: [{ text: "Confirmar Atlas", refs: [1, 2], proposal: true }],
-      }),
-    );
+  const answer = vi.spyOn(ai, "answer").mockResolvedValue(
+    JSON.stringify({
+      points: [{ text: "Confirmar Atlas", refs: [1, 2], proposal: true }],
+    }),
+  );
   const result = await ask();
   expect(result.answer).toContain("[1] [2]");
   expect(result.references.map((r) => r.title)).toEqual(["Atlas", "Confirmar"]);
@@ -90,4 +88,65 @@ it("no consulta IA ante ámbitos incompatibles, privados o fechas inválidas", a
   for (const q of ["notas personales", "#privado", "2026-44-55"])
     expect((await ask(q)).references).toHaveLength(0);
   expect(ai.answerCalls).toHaveLength(0);
+});
+
+it("reintenta una sola vez y conserva el mismo contexto", async () => {
+  const { ai, ask } = await setup();
+  const call = vi
+    .spyOn(ai, "answer")
+    .mockResolvedValueOnce("error")
+    .mockResolvedValueOnce(
+      JSON.stringify({
+        points: [{ text: "Atlas", refs: [1], proposal: false }],
+      }),
+    );
+  const result = await ask("Plan de acción");
+  expect(result.answer).toContain("Atlas [1]");
+  expect(call.mock.calls.map(([req]) => req.combined)).toEqual([
+    "initial",
+    "retry",
+  ]);
+  expect(call.mock.calls[0]![0].user).toEqual(call.mock.calls[1]![0].user);
+});
+it("no multiplica errores del proveedor", async () => {
+  const { ai, ask } = await setup();
+  const call = vi.spyOn(ai, "answer").mockRejectedValue(new Error("privado"));
+  const result = await ask();
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(result.warnings.join()).toContain("La IA no respondió");
+  expect(JSON.stringify(result)).not.toContain("privado");
+});
+it("amplía el contexto y prioriza vencimientos y términos de la consulta", async () => {
+  const { store } = await setup();
+  for (let i = 0; i < 10; i++)
+    await store.insertItem({
+      scope: "work",
+      kind: "task",
+      status: "open",
+      title: "Otra " + i,
+    });
+  await store.insertItem({
+    scope: "work",
+    kind: "task",
+    status: "open",
+    title: "Pago Atlas",
+    due_at: now,
+  });
+  for (const [question, count] of [
+    ["Estado", 4],
+    ["Prioridades Atlas", 8],
+  ] as const) {
+    const result = await combinedAnswer(
+      store,
+      "",
+      "work",
+      question,
+      local,
+      now,
+      "UTC",
+    );
+    const tasks = result.references.filter((r) => r.service === "tasks");
+    expect(tasks).toHaveLength(count);
+    expect(tasks[0]?.title).toBe("Pago Atlas");
+  }
 });

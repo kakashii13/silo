@@ -791,7 +791,7 @@ export function createApiApp(s: WebServices): Hono<Env> {
     c.header('Cache-Control','private, no-store');
     const plan=combinedPlan(question,parsed.data.combined) ?? session.combined;
     if(plan){
-      const result=await combinedAnswer(s.store,identity.method==='none'?'':googleOwner(identity),parsed.data.area,question,plan,s.now(),tz,parsed.data.googleAI?s.ai:undefined,session.style);
+      const result=await combinedAnswer(s.store,identity.method==='none'?'':googleOwner(identity),parsed.data.area,question,plan,s.now(),tz,parsed.data.googleAI?s.ai:undefined,session.style,s.logger);
       if(result.references.length) await session.remember([result.answer,...result.references.map(r=>'['+r.n+'] '+r.title)].join('\n'),plan.services.some(k=>k!=='notes'&&k!=='tasks')?'google':'notes',plan);
       return c.json(result);
     }
