@@ -110,3 +110,17 @@ it('resuelve una referencia ordinal en la agenda del mismo ámbito sin IA', asyn
   expect(result?.answer).not.toContain('Invitado 0');
   expect(result?.rows).toHaveLength(1);
 });
+
+it('combina Gmail y notas solo de la cuenta del ámbito',async()=>{
+ const {combinedAnswer}=await import('../src/combined.js');
+ const store=await setup();
+ await store.insertItem({scope:'work',kind:'note',status:'open',title:'Atlas'});
+ const fetcher=vi.fn().mockResolvedValueOnce(Response.json({access_token:'tmp'}))
+ .mockResolvedValueOnce(Response.json({messages:[{id:'m'}]}))
+ .mockResolvedValueOnce(Response.json({snippet:'Confirmado',payload:{headers:[{name:'Subject',value:'Atlas'}]}}));
+ vi.stubGlobal('fetch',fetcher);
+ const result=await combinedAnswer(store,owner,'work','Estado',{services:['notes','gmail'],topic:'Atlas'},now,zone);
+ expect(result.references.map(r=>r.service)).toEqual(['notes','gmail']);
+ expect(fetcher.mock.calls[0]![1].body.get('refresh_token')).toBe('two');
+ expect(result.answer).toContain('Confirmado');
+});

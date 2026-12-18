@@ -50,3 +50,9 @@ La edición de eventos se limita a título y horario de eventos propios sin invi
 Personal y Trabajo filtran búsquedas, fuentes de respuestas y consultas de Google. Todo combina las cuentas del mismo perfil. Los ámbitos son filtros de organización y no equivalen a usuarios con permisos distintos. La paleta y el buscador mantienen el ámbito actual. La web comprueba identificador, correo y ámbito antes de guardar eventos y borradores.
 
 En Telegram, indicá «personal» o «de trabajo» en la consulta. Sin ámbito, una pregunta nueva busca en ambos. Una repregunta puede conservar el ámbito temporal de Telegram por diez minutos. Para continuar después, indicá el ámbito explícitamente. Al cambiar explícitamente de ámbito se conserva solo el servicio. Los avisos programados usan el ámbito configurado en automatizaciones, independiente del filtro de la web.
+
+## Consultas combinadas
+
+En Hoy o Buscar → Preguntar, activá **Combinar fuentes**, elegí al menos dos y, si querés, indicá un tema o proyecto. En Telegram, probá «¿Qué dicen mis notas y correos sobre Atlas?». Para pedir una síntesis al proveedor de IA, usá la casilla o escribí `/preguntar con ia: notas y correos sobre Atlas`. Cada consulta requiere su propia autorización para usar IA.
+
+Se muestran hasta cuatro resultados por fuente, con extractos de Gmail y solo metadatos de Drive. Las notas se filtran por actualización y las tareas por vencimiento. Sin fechas, Calendar cubre los últimos 30 días y los próximos 14. Las sugerencias no ejecutan acciones. La memoria opcional puede guardar la respuesta cifrada.

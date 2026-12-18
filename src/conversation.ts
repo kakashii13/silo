@@ -9,7 +9,8 @@ export const memoryChange = z.discriminatedUnion('action', [
   z.object({action:z.literal('forget'), id:z.uuid()}),
   z.object({action:z.literal('clear')}),
 ]);
-type Turn = {id:string; at:number; question:string; answer:string; source:'google'|'notes'; channel:'web'|'telegram'};
+import type {Plan} from './combined.js';
+type Turn = {combined?:Plan;id:string; at:number; question:string; answer:string; source:'google'|'notes'; channel:'web'|'telegram'};
 type State = {enabled:boolean; style:'normal'|'brief'|'detail'; turns:Turn[]; revision:string; links:string};
 export const isFollowUp = (text: string) =>
   /^(?:¿?y\b|¿?cu[aá]l|¿?qui[eé]n|¿?qu[eé] pasa|de es|resum[ií]|redact[aá]|prepar[aá]|respond[eé]|(?:el|la) (?:primer|segund|tercer)|ampli[aá]|explic[aá]|contame m[aá]s)/i.test(text.trim());
@@ -72,7 +73,7 @@ export function memory(store: Store, owner:string, area:Area) {
       const chain: Turn[] = [];
       if (context) {
         for (const t of state.turns.slice(0, 4)) {
-          if (t.source !== context.source || now.getTime()-t.at >= 86400000) break;
+          if (t.combined || t.source !== context.source || now.getTime()-t.at >= 86400000) break;
           chain.unshift(t);
           if (!isFollowUp(t.question) || intent(t.question)) break;
         }
@@ -83,15 +84,16 @@ export function memory(store: Store, owner:string, area:Area) {
         state.style==='detail' ? 'Respondé con detalle y explicá las razones.' : '';
       return {
         style, enabled:state.enabled,
-        previous:context?.source==='google' ? anchor : '',
-        previousAnswer:context?.source==='google' ? context.answer.slice(0,2000) : '',
+        combined:context?.combined && !intent(question) && !questionArea(context.question) ? context.combined : undefined,
+        previous:!context?.combined && context?.source==='google' ? anchor : '',
+        previousAnswer:!context?.combined && context?.source==='google' ? context.answer.slice(0,2000) : '',
         notesQuery:notes ? notes+' '+question : question,
-        async remember(answer:string, source:Turn['source']) {
+        async remember(answer:string, source:Turn['source'], combined?:Plan) {
           if (!state.enabled || !answer.trim() || /#privado\b/i.test(question)) return;
           await serial(name,async()=>{
             const current = await load();
             if (!current.enabled || current.revision!==state.revision || current.links!==state.links) return;
-            const turn:Turn = {id:randomUUID(),at:now.getTime(),channel,source,question:question.slice(0,1000),
+            const turn:Turn = {...(combined?{combined}:{}),id:randomUUID(),at:now.getTime(),channel,source,question:question.slice(0,1000),
               answer:answer.length>6000 ? answer.slice(0,6000)+'… [respuesta recortada]' : answer};
             current.turns = [turn,...current.turns].sort((a,b)=>b.at-a.at).slice(0,20);
             await save(current);

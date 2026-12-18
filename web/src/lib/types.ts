@@ -110,7 +110,9 @@ export type KnowledgeGraph = { nodes: GraphNode[]; edges: GraphEdge[]; projects:
 
 export type SearchResult = { items: Item[]; mode: string; excerpts?: Record<string, string[]> };
 export type AskSource = { n: number; id: string; title: string; kind: Kind; scope: Scope; status: ItemStatus; due_at: string | null };
-export type AskResult = { answer: string; sources: AskSource[] };
+export type CombinedService = 'notes' | 'tasks' | 'gmail' | 'calendar' | 'drive';
+export type AskReference = { n: number; service: string; title: string; scope: 'work' | 'personal'; account?: string; url?: string; itemId?: string; date?: string };
+export type AskResult = { answer: string; sources: AskSource[]; references?: AskReference[]; warnings?: string[] };
 
 export type QuickDate = 'today18' | 'tom9' | 'mon9' | 'p2h' | 'p1w' | 'none';
 

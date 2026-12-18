@@ -1,4 +1,5 @@
 import { Summary } from '../components/Summary';
+import { AskExtras, CombineControls, useCombine } from '../components/CombinedAsk';
 import {WorkspacePanel} from '../components/Station';
 import { useDates } from '../components/Dates';
 // Vista Buscar: búsqueda híbrida (con extractos Deep RAG), Preguntar (RAG con citas) y Recientes.
@@ -57,6 +58,24 @@ export function Buscar() {
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const reqToken = useRef(0);
+  const askToken = useRef(0);
+  const [allow, setAllow] = useState(false);
+  const combine = useCombine();
+
+  // Al cambiar de ámbito se descarta la respuesta y sus referencias (sólo viven en memoria del componente).
+  const firstScope = useRef(true);
+  useEffect(() => {
+    if (firstScope.current) {
+      firstScope.current = false;
+      return;
+    }
+    askToken.current++;
+    setAnswerState(null);
+    setAskError(null);
+    setAsking(false);
+    setAllow(false);
+    combine.reset();
+  }, [scope]);
 
   const setQ = (v: string) => setQState((mem.q = v));
   const setMode = (v: Mode) => setModeState((mem.mode = v));
@@ -93,16 +112,23 @@ export function Buscar() {
 
   const ask = async (text?: string) => {
     const question = (text ?? q).trim();
-    if (!question || asking) return;
+    if (!question || asking || combine.invalid) return;
+    const token = ++askToken.current;
     setAsking(true);
+    setAllow(false);
     setAskError(null);
+    setAnswer(null);
     try {
-      const data = await api<AskResult>('/ask', { method: 'POST', body: { question, area:scope } });
-      setAnswer({ question, ...data });
+      const data = await api<AskResult>('/ask', {
+        method: 'POST',
+        body: { question, area: scope, googleAI: allow, ...(combine.payload ? { combined: combine.payload } : {}) },
+      });
+      if (token !== askToken.current) return;
+      setAnswer({ question, ...data, sources: data.sources ?? [] });
     } catch (err) {
-      setAskError(err instanceof Error ? err.message : 'Error');
+      if (token === askToken.current) setAskError(err instanceof Error ? err.message : 'Error');
     } finally {
-      setAsking(false);
+      if (token === askToken.current) setAsking(false);
     }
   };
 
@@ -171,7 +197,16 @@ export function Buscar() {
       </div>
 
       {mode === 'ask' ? (
-        <AskPanel answer={answer} asking={asking} error={askError} />
+        <>
+          <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3">
+            <CombineControls combine={combine} disabled={asking} />
+            <label className="flex items-start gap-1.5 text-xs text-fg-3">
+              <input type="checkbox" className="mt-0.5" checked={allow} disabled={asking} onChange={(e) => setAllow(e.target.checked)} />
+              <span>Usar IA esta vez. Envía la pregunta y texto de las fuentes consultadas (incluido Google) al proveedor de IA. Esta opción se aplica a Google y a consultas combinadas. Las preguntas solo sobre notas usan IA automáticamente.</span>
+            </label>
+          </div>
+          <AskPanel answer={answer} asking={asking} error={askError} />
+        </>
       ) : (
         <>
           {q.trim() && !dates.active && <WorkspacePanel key={q+scope} term={q.trim()}/>}
@@ -234,6 +269,7 @@ function AskPanel({ answer, asking, error }: { answer: typeof initial.answer; as
           return part ? <span key={i}>{part}</span> : null;
         })}
       </div>}
+      <div className="mt-4"><AskExtras references={answer.references} warnings={answer.warnings} /></div>
       {answer.sources.length ? (
         <div className="mt-5 border-t border-line pt-4">
           <div className="mb-2 text-[0.75rem] font-semibold tracking-wider text-fg-3 uppercase">Fuentes</div>

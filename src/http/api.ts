@@ -1,3 +1,4 @@
+import {combinedAnswer,combinedPlan,combinedInput} from '../combined.js';
 import { memory, memoryChange } from '../conversation.js';
 import {draftSource,linkedAccounts} from './google.js';
 import {briefSchema,readFeed} from '../reminders/briefs.js';
@@ -781,13 +782,19 @@ export function createApiApp(s: WebServices): Hono<Env> {
     return c.json(await workspace(s.store,owner,area,service==='search'?['gmail','drive','calendar']:[service],term));
   });
   api.post('/ask', async (c) => {
-    const parsed = z.object({ question: z.string().trim().min(1).max(1_000), previous:z.string().max(1000).default(''),area:areaSchema, googleAI:z.boolean().default(false) }).safeParse(await readJson(c));
+    const parsed = z.object({ question: z.string().trim().min(1).max(1_000), previous:z.string().max(1000).default(''),area:areaSchema, googleAI:z.boolean().default(false),combined:combinedInput.optional() }).safeParse(await readJson(c));
     if (!parsed.success) return badRequest(c, 'Pregunta vacía o demasiado larga');
     const question = parsed.data.question;
     const identity = c.get('identity');
     const session = await memory(s.store,identity.method==='none'?'':googleOwner(identity),parsed.data.area)
       .start(question,'web',s.now());
     c.header('Cache-Control','private, no-store');
+    const plan=combinedPlan(question,parsed.data.combined) ?? session.combined;
+    if(plan){
+      const result=await combinedAnswer(s.store,identity.method==='none'?'':googleOwner(identity),parsed.data.area,question,plan,s.now(),tz,parsed.data.googleAI?s.ai:undefined,session.style);
+      if(result.references.length) await session.remember([result.answer,...result.references.map(r=>'['+r.n+'] '+r.title)].join('\n'),plan.services.some(k=>k!=='notes'&&k!=='tasks')?'google':'notes',plan);
+      return c.json(result);
+    }
     if(c.get('identity').method!=='none' && process.env.GOOGLE_VAULT_KEY){
       const result=await askGoogle(s.store,googleOwner(c.get('identity')),parsed.data.area,question,s.now(),tz,parsed.data.googleAI?s.ai:undefined,session.enabled ? session.previous : parsed.data.previous,session);
       if(result){

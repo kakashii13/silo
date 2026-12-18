@@ -1163,3 +1163,14 @@ it('comparte preguntas de Telegram y web solo en el perfil y el ámbito autoriza
     expect((await profile.read()).turns).toEqual([]);
   } finally {vi.unstubAllEnvs();}
 });
+
+it('combina sin IA, sin caché y valida las fuentes',async()=>{
+ const {app,store,ai}=setup({mode:'token',token:TOKEN});
+ await store.insertItem({scope:'work',kind:'note',status:'open',title:'Atlas'});
+ const ask=(services:string[])=>app.request('/api/ask',authed(json('POST',{area:'work',question:'Estado',combined:{services}})));
+ expect((await ask(['notes','notes'])).status).toBe(400);
+ const res=await ask(['notes','tasks']);
+ expect(res.headers.get('cache-control')).toContain('no-store');
+ expect(await res.json()).toMatchObject({references:[{n:1,title:'Atlas'}]});
+ expect(ai.answerCalls).toHaveLength(0);
+});

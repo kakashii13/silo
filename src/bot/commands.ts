@@ -20,6 +20,7 @@ Si mandás varias cosas seguidas, las junto en una sola captura.
 /semanal [trabajo|personal] — revisión de la semana
 /buscar &lt;texto&gt; — búsqueda híbrida
 /preguntar &lt;pregunta&gt; — o empezá el mensaje con ¿ o ?
+Ejemplo: ¿Qué dicen mis notas y correos sobre Atlas?
 /memoria &lt;trabajo|personal|todo&gt; — últimas preguntas guardadas
 /olvidar &lt;trabajo|personal|todo&gt; — borrar historial del ámbito
 /proyectos — lista de proyectos

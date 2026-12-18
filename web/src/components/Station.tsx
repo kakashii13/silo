@@ -1,5 +1,7 @@
 import { MailExplorer } from './MailExplorer';
 import { Summary } from './Summary';
+import { AskExtras, CombineControls, useCombine } from './CombinedAsk';
+import type { AskReference } from '../lib/types';
 import { spokenSummary } from '../../../src/summary';
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Volume2 } from 'lucide-react';
@@ -28,6 +30,8 @@ function Voice() {
   const [history, remember] = useState<HistoryItem[]>([]);
   const { scope } = useApp();
   const memoryUrl = '/conversation?area=' + scope;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
   const [saved, setSaved] = useState<MemoryState>();
   const [notice, setNotice] = useState('');
   const revision = useRef(0);
@@ -43,6 +47,7 @@ function Voice() {
         if (restore) {
           reply(data.turns[0]?.answer ?? '');
           setSources([]);
+          setExtras({});
         }
       }
     } catch {
@@ -50,6 +55,13 @@ function Voice() {
     }
   }
   useEffect(() => {
+    // Al cambiar de ámbito se descartan respuesta, fuentes y referencias del anterior.
+    remember([]);
+    reply('');
+    setSources([]);
+    setExtras({});
+    setAllow(false);
+    combine.reset();
     void refreshMemory();
     return () => { revision.current++; };
   }, [scope]);
@@ -59,6 +71,8 @@ function Voice() {
   }
   const [sources, setSources] = useState<WorkspaceRow[]>([]);
   const [allow, setAllow] = useState(false);
+  const combine = useCombine();
+  const [extras, setExtras] = useState<{ references?: AskReference[]; warnings?: string[] }>({});
   const [text, setText] = useState('');
   const [answer, reply] = useState('');
   const [busy, setBusy] = useState(false);
@@ -101,19 +115,24 @@ function Voice() {
     reply('');
     try {
       setSources([]);
+      setExtras({});
       if (ask) {
-        const result = await post<{ answer: string; rows?: WorkspaceRow[] }>('/ask', {
+        setAllow(false);
+        const askedScope = scope;
+        const result = await post<{ answer: string; rows?: WorkspaceRow[]; references?: AskReference[]; warnings?: string[] }>('/ask', {
           question: text,
           previous: history[0] && Date.now() - history[0].at < 600000 ? history[0].question : '',
           area: scope,
           googleAI: allow,
+          ...(combine.payload ? { combined: combine.payload } : {}),
         });
+        if (askedScope !== scopeRef.current) return;
         reply(result.answer);
+        setExtras({ references: result.references, warnings: result.warnings });
         if (saved?.enabled) await refreshMemory(undefined,false);
         else remember((old) => [{ question: text, answer: result.answer, at: Date.now() }, ...old].slice(0, 6));
         setText('');
         setSources(result.rows ?? []);
-        setAllow(false);
       } else {
         await post('/captures', { text });
         setText('');
@@ -174,15 +193,16 @@ function Voice() {
         </small>
       )}
       <div className="flex flex-wrap gap-2">
+        <CombineControls combine={combine} disabled={busy} />
         <label className="w-full text-xs text-fg-3">
-          <input type="checkbox" checked={allow} onChange={(e) => setAllow(e.target.checked)} /> Resumir con IA esta
-          vez. Envía la consulta, el contexto reciente y texto de correos y eventos al proveedor de IA.
+          <input type="checkbox" disabled={busy} checked={allow} onChange={(e) => setAllow(e.target.checked)} /> Resumir con IA esta
+          vez. Envía la consulta, el contexto reciente y texto de las fuentes consultadas al proveedor de IA. Esta opción se aplica a Google y a consultas combinadas. Las preguntas solo sobre notas usan IA automáticamente.
         </label>
         {['Preguntar', 'Guardar'].map((label, i) => (
           <button
             className={button}
             key={label}
-            disabled={!text.trim() || busy || listening}
+            disabled={!text.trim() || busy || listening || (i === 0 && combine.invalid)}
             onClick={() => submit(i === 0)}
           >
             {label}
@@ -228,6 +248,7 @@ function Voice() {
               remember([]);
               reply('');
               setSources([]);
+              setExtras({});
             }}
           >
             Limpiar conversación
@@ -251,6 +272,7 @@ function Voice() {
       <div className="max-h-96 overflow-auto break-words" aria-live="polite">
         {busy ? 'Procesando…' : <Summary text={answer} />}
       </div>
+      {!busy && answer && <AskExtras references={extras.references} warnings={extras.warnings} />}
       {sources.length > 0 && (
         <details>
           <summary className="cursor-pointer text-accent">Ver fuentes y crear tareas</summary>
