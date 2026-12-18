@@ -1,3 +1,4 @@
+import { memory, isFollowUp } from '../conversation.js';
 import { telegramSummary } from '../summary.js';
 import {askGoogle,intent,questionArea} from '../http/workspace.js';
 import { Bot, type Context } from 'grammy';
@@ -126,20 +127,42 @@ export function setupBot(bot: Bot, s: BotServices): void {
   });
 
   let lastQuestion='', lastTime=0;
+  let lastArea: 'personal'|'work'|'all' = 'all';
+  bot.command(['memoria','olvidar'], async ctx => {
+    const owner = process.env.GOOGLE_TELEGRAM_OWNER;
+    const area = parseScopeArg(ctx.match) ?? (ctx.match.trim()==='todo' ? 'all' : null);
+    if (!area) return ctx.reply('Indicá personal, trabajo o todo. Ejemplo: /memoria trabajo');
+    const profile = memory(store,owner ?? '',area);
+    if (!profile.available) return ctx.reply('Memoria no disponible para este perfil.');
+    if (ctx.message?.text.startsWith('/olvidar')) {
+      await profile.change({action:'clear'});
+      lastQuestion=''; lastTime=0; lastArea='all';
+      return ctx.reply('Historial borrado en Silo para ese ámbito. Los mensajes del chat siguen en Telegram.');
+    }
+    const data = await profile.read();
+    if (!data.enabled) return ctx.reply('Activá la memoria de ese ámbito en Hoy, desde la web.');
+    const items = data.turns.slice(0,5).map(t=>t.question.slice(0,240));
+    return ctx.reply(items.join('\n\n') || 'Todavía no hay conversaciones guardadas.',{protect_content:true});
+  });
   const ask = async (ctx: Context, question: string) => {
     if (!question) return void (await ctx.reply('Uso: /preguntar <pregunta> — o empezá el mensaje con ¿'));
     const owner=process.env.GOOGLE_TELEGRAM_OWNER;
-    if (Date.now() - lastTime >= 600000) lastQuestion = '';
-    if(owner && ctx.chat?.type==='private' && (intent(question)||/^con ia[: ]/i.test(question)||lastQuestion)){
+    const clean = question.replace(/^con ia[: ]+/i,'');
+    const area = questionArea(clean) ?? (isFollowUp(clean) && Date.now()-lastTime < 600000 ? lastArea : 'all');
+    const session = await memory(store, owner ?? '', area).start(clean,'telegram',s.now());
+    if (Date.now() - lastTime >= 600000 || session.enabled) lastQuestion = '';
+    const previous = session.enabled ? session.previous : lastQuestion;
+    if(owner && ctx.chat?.type==='private' && (intent(question)||/^con ia[: ]/i.test(question)||previous)){
       try{
         const useAI=/^con ia[: ]/i.test(question);
-        const result=await askGoogle(store,owner,'all',question.replace(/^con ia[: ]+/i,''),s.now(),config.TIMEZONE,useAI?s.ai:undefined,lastQuestion);
+        const result=await askGoogle(store,owner,area,clean,s.now(),config.TIMEZONE,useAI?s.ai:undefined,previous,session);
         if(result){
-          if (intent(question) || questionArea(question)) {
+          await session.remember(result.answer,'google');
+          if (!session.enabled && (intent(question) || questionArea(question))) {
             const service = intent(lastQuestion)?.service;
             lastQuestion = (intent(question) || !service ? '' : service + ' ') + question.replace(/^con ia[: ]+/i,'');
           }
-          lastTime=Date.now();
+          lastTime=Date.now(); lastArea=area;
           for (const part of telegramSummary(result.answer)) {
             await ctx.reply(part, { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, protect_content: true });
           }
@@ -150,7 +173,7 @@ export function setupBot(bot: Bot, s: BotServices): void {
     lastQuestion = '';
     const status = await ctx.reply('🤔 Buscando en tus notas...');
     try {
-      const res = await hybridSearch({ store, embedder: s.ai, logger }, question, 8, noteScope(question));
+      const res = await hybridSearch({ store, embedder: s.ai, logger }, session.notesQuery, 8, area==='all' ? undefined : area);
       let items = res.items;
       if (!s.ai.isLocal) {
         const privateIds = await store.privateItemIds(items.map((i) => i.id));
@@ -165,8 +188,10 @@ export function setupBot(bot: Bot, s: BotServices): void {
         await s.messenger.edit(status.chat.id, status.message_id, '🤷 No encontré notas relacionadas.');
         return;
       }
-      const { system, user } = buildAnswerPrompt(question, contexts, s.now(), config.TIMEZONE);
-      const answer = await s.ai.answer({ system, user });
+      const { system, user } = buildAnswerPrompt(session.notesQuery, contexts, s.now(), config.TIMEZONE);
+      const answer = await s.ai.answer({ system: [system,session.style].filter(Boolean).join('\n'), user });
+      await session.remember(answer,'notes');
+      lastArea=area; lastTime=Date.now();
       const sources = contexts.map(({ n, item }) => `[${n}] ${escapeHtml(item.title)}${item.due_at ? ` · ${formatShort(item.due_at, config.TIMEZONE, s.now())}` : ''}`);
       await s.messenger.edit(status.chat.id, status.message_id, `${escapeHtml(answer)}\n\n<b>Fuentes</b>\n${sources.join('\n')}`);
     } catch (err) {

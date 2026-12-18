@@ -1135,3 +1135,31 @@ it('protege el informe de sistema incluso con la web sin autenticación', async 
   expect(res.status).toBe(503);
   expect(res.headers.get('cache-control')).toContain('no-store');
 });
+
+it('comparte preguntas de Telegram y web solo en el perfil y el ámbito autorizados', async () => {
+  vi.stubEnv('GOOGLE_VAULT_KEY', Buffer.alloc(32, 3).toString('base64'));
+  try {
+    const {app,store,ai}=setup({mode:'token', token:TOKEN});
+    const {memory}=await import('../src/conversation.js');
+    const {googleOwner}=await import('../src/http/google.js');
+    const url='/api/conversation?area=work';
+    expect((await app.request(url)).status).toBe(401);
+    expect((await setup({mode:'none'}).app.request(url)).status).toBe(403);
+    expect((await app.request('/api/conversation',authed())).status).toBe(400);
+    const change=(data:object)=>app.request(url,authed(json('POST',data)));
+    expect((await change({action:'preferences',enabled:true,style:'detail'})).status).toBe(200);
+    const profile=memory(store,googleOwner({method:'token'}),'work');
+    await (await profile.start('Notas sobre facturas','telegram',NOW)).remember('ejemplo','notes');
+    const item=await store.insertItem({scope:'work',kind:'note',status:'open',title:'Factura'});
+    store.ftsResults=[{id:item.id,score:1}];
+    const answer=await app.request('/api/ask',authed(json('POST',{question:'¿Y los plazos?',area:'work'})));
+    expect(answer.status).toBe(200);
+    expect(ai.answerCalls[0]?.user).toContain('Notas sobre facturas');
+    expect(ai.answerCalls[0]?.system).toContain('detalle');
+    expect((await profile.read()).turns).toHaveLength(2);
+    expect((await app.request(url,authed())).headers.get('cache-control')).toContain('no-store');
+    expect(await (await app.request('/api/conversation?area=personal',authed())).text()).not.toContain('facturas');
+    await change({action:'clear'});
+    expect((await profile.read()).turns).toEqual([]);
+  } finally {vi.unstubAllEnvs();}
+});

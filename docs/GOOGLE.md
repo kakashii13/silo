@@ -27,9 +27,17 @@ Para comprobarlo al octavo día, abrí Configuración → Google Workspace y us�
 
 Desde Hoy o Telegram probá «Agenda de mañana», «¿Cuándo estoy libre esta semana?», «Correos sin responder del trabajo», «Resumen del día» y «Correos y reuniones de hoy». Se admite ayer, hoy, mañana, semanas, meses, últimos N días y fechas AAAA-MM-DD hasta 93 días. Los huecos se calculan en calendarios principales de 9 a 18, con un mínimo de 30 minutos. Los eventos transparentes y rechazados no bloquean horarios.
 
-Se consultan hasta cinco mensajes recientes por cuenta, agrupados por conversación. Sin responder significa que no se encontró un mensaje posterior en Enviados en el mismo hilo. Los mensajes de hasta 750 KB pueden aportar hasta 8000 caracteres de texto, sin adjuntos. Para resumir con IA se usan hasta 3000 caracteres por registro, con un máximo de 20 registros. Preparar respuesta permite revisar y copiar el texto antes de guardar un borrador. El dictado de voz puede usar servicios del navegador.
+En Hoy → Explorar Gmail, elegí una cuenta y buscá por remitente, fechas, etiqueta, adjuntos y estado de lectura. Más resultados trae otra página de diez hilos. El filtro de posibles pendientes se aplica a cada página y es una estimación. Ver conversación muestra hasta 30 mensajes recientes sin borradores. Los mensajes de más de 750 KB se muestran como extractos. El explorador no guarda resultados ni los envía a la IA.
 
-La opción de IA se activa por consulta. En Telegram usá /preguntar con IA: resumí los correos sin leer. El historial de Hoy conserva hasta seis preguntas y respuestas en memoria. Las repreguntas pueden reutilizar la última consulta durante diez minutos. Limpiar conversación borra el historial de esa vista.
+Las preguntas directas de Gmail consultan hasta 15 mensajes por cuenta y los resúmenes diarios hasta cinco. Se agrupan por conversación y se leen hasta cinco cuerpos por cuenta en modo detallado. Sin responder significa que no se encontró un mensaje posterior en Enviados en el mismo hilo. Los mensajes de hasta 750 KB pueden aportar hasta 8000 caracteres de texto, sin adjuntos. Para resumir con IA se usan hasta 3000 caracteres por registro, con un máximo de 20 registros. Preparar respuesta permite revisar y copiar el texto antes de guardar un borrador. El dictado de voz puede usar servicios del navegador.
+
+La opción de IA se activa por consulta. En Telegram usá /preguntar con IA: resumí los correos sin leer. Sin memoria persistente, Hoy conserva seis intercambios en la vista y el contexto temporal dura diez minutos.
+
+## Memoria opcional
+
+En Hoy → Memoria, activá Guardar conversaciones para el ámbito seleccionado. Todo, Personal y Trabajo tienen historiales independientes. Se guardan hasta 20 intercambios cifrados por perfil y ámbito, con hasta 6000 caracteres de respuesta. La ventana de contexto es de 24 horas. La preferencia de estilo se aplica a respuestas generadas con IA. Olvidar quita una entrada. Limpiar conversación borra los intercambios y conserva las preferencias. Desactivar la memoria borra también esas preferencias. Las copias anteriores conservan los datos cifrados hasta su rotación.
+
+El perfil vinculado a Telegram comparte el historial con la web. Usá /memoria trabajo para ver las últimas cinco preguntas y /olvidar trabajo para borrar el historial de Silo. También admiten personal y todo. El borrado no modifica los mensajes originales de Telegram. Al cambiar las vinculaciones de Google, Silo excluye las respuestas anteriores de Google del historial disponible.
 
 ## Automatizaciones
 
@@ -41,4 +49,4 @@ La edición de eventos se limita a título y horario de eventos propios sin invi
 
 Personal y Trabajo filtran búsquedas, fuentes de respuestas y consultas de Google. Todo combina las cuentas del mismo perfil. Los ámbitos son filtros de organización y no equivalen a usuarios con permisos distintos. La paleta y el buscador mantienen el ámbito actual. La web comprueba identificador, correo y ámbito antes de guardar eventos y borradores.
 
-En Telegram, indicá «personal» o «de trabajo» en la consulta. Sin ámbito, una pregunta nueva busca en ambos. Una repregunta puede conservar el contexto por diez minutos. Al cambiar explícitamente de ámbito se conserva solo el servicio. Los avisos programados usan el ámbito configurado en automatizaciones, independiente del filtro de la web.
+En Telegram, indicá «personal» o «de trabajo» en la consulta. Sin ámbito, una pregunta nueva busca en ambos. Una repregunta puede conservar el ámbito temporal de Telegram por diez minutos. Para continuar después, indicá el ámbito explícitamente. Al cambiar explícitamente de ámbito se conserva solo el servicio. Los avisos programados usan el ámbito configurado en automatizaciones, independiente del filtro de la web.

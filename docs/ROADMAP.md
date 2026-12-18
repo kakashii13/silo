@@ -121,8 +121,9 @@ El detalle de las entregas sigue abajo. La planificación diaria y la detección
 ### Prioridad 2 · Asistente y organización diaria
 
 - [ ] Extender los filtros de fecha a Telegram, Mapa y búsqueda híbrida. Aplicarlos antes de paginar y respetar la zona horaria del servidor.
-- [ ] Ampliar la búsqueda de Gmail más allá de los cinco mensajes recientes por cuenta. Indicar cuándo se usó un extracto o se omitieron mensajes y permitir cargar más conversaciones.
-- [ ] Mejorar la continuidad de las repreguntas y las consultas que combinan notas, correos y eventos. Conservar referencias a las fuentes y pedir confirmación antes de modificar datos.
+- [x] Ampliar la búsqueda de Gmail más allá de los cinco mensajes recientes por cuenta. Indicar cuándo se usó un extracto o se omitieron mensajes y permitir cargar más conversaciones.
+- [x] Memoria voluntaria por ámbito, historial cifrado compartido entre web y Telegram, repreguntas y preferencias de estilo. Ver [uso y límites](GOOGLE.md).
+- [ ] Combinar notas, correos y eventos en una respuesta. Conservar referencias a las fuentes y pedir confirmación antes de modificar datos.
 - [ ] Completar la sincronización de Calendar con proyectos y tareas de Silo. Resolver cambios simultáneos, cancelaciones y recurrencias sin duplicar recordatorios.
 - [ ] Validar los resúmenes y avisos programados durante una semana. Probar silencios, reintentos, reinicios y prevención de duplicados con los informes existentes.
 - [ ] Probar el dashboard en una tablet Android real. Revisar dictado, lectura, pantalla completa, modo nocturno y recuperación al perder conexión.

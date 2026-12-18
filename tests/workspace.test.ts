@@ -99,3 +99,14 @@ it('una repregunta personal conserva el servicio sin copiar el término laboral'
   expect(fetcher.mock.calls[0]![1].body.get('refresh_token')).toBe('one');
   expect(fetcher.mock.calls[1]![0]).not.toContain('Interno');
 });
+
+it('resuelve una referencia ordinal en la agenda del mismo ámbito sin IA', async()=>{
+  const store=await setup();
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.includes('token')?{access_token:'tmp'}:{
+    items:['Uno','Dos'].map((summary,i)=>({summary,start:{dateTime:'2026-12-17T1'+i+':00:00-03:00'},attendees:[{displayName:'Invitado '+i}]}))
+  })));
+  const result=await askGoogle(store,owner,'work','¿Quién participa en la segunda?',now,zone,undefined,'Agenda de mañana');
+  expect(result?.answer).toContain('Invitado 1');
+  expect(result?.answer).not.toContain('Invitado 0');
+  expect(result?.rows).toHaveLength(1);
+});

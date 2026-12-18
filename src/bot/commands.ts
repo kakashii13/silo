@@ -20,6 +20,8 @@ Si mandás varias cosas seguidas, las junto en una sola captura.
 /semanal [trabajo|personal] — revisión de la semana
 /buscar &lt;texto&gt; — búsqueda híbrida
 /preguntar &lt;pregunta&gt; — o empezá el mensaje con ¿ o ?
+/memoria &lt;trabajo|personal|todo&gt; — últimas preguntas guardadas
+/olvidar &lt;trabajo|personal|todo&gt; — borrar historial del ámbito
 /proyectos — lista de proyectos
 /proyecto nuevo &lt;trabajo|personal&gt; &lt;nombre&gt; [alias1,alias2]
 /silencio &lt;horas&gt; — pausa avisos (/silencio 0 reactiva)`;
@@ -31,6 +33,8 @@ export const BOT_COMMANDS = [
   { command: 'semanal', description: 'Revisión semanal [trabajo|personal]' },
   { command: 'buscar', description: 'Buscar en tu segundo cerebro' },
   { command: 'preguntar', description: 'Preguntarle a tus notas' },
+  { command: 'memoria', description: 'Últimas preguntas de un ámbito' },
+  { command: 'olvidar', description: 'Borrar historial de un ámbito' },
   { command: 'proyectos', description: 'Listar proyectos' },
   { command: 'proyecto', description: 'proyecto nuevo <trabajo|personal> <nombre> [alias]' },
   { command: 'silencio', description: 'Pausar avisos por N horas' },

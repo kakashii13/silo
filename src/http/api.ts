@@ -1,3 +1,4 @@
+import { memory, memoryChange } from '../conversation.js';
 import {draftSource,linkedAccounts} from './google.js';
 import {briefSchema,readFeed} from '../reminders/briefs.js';
 import {askGoogle,workspace} from './workspace.js';
@@ -742,6 +743,19 @@ export function createApiApp(s: WebServices): Hono<Env> {
     return c.json({prefs:briefSchema.parse(await s.store.getSetting('brief:'+owner)??{}),feed:feed.filter(r=>area==='all'||r.area===area)});
   });
   const areaSchema=z.enum(['work','personal','all']).default('all');
+  api.on(['GET','POST'],'/conversation',async c=>{
+    c.header('Cache-Control','private, no-store');
+    const identity = c.get('identity');
+    if (identity.method==='none') return c.json({error:'Requiere autenticación'},403);
+    const area = z.enum(['work','personal','all']).safeParse(c.req.query('area'));
+    if (!area.success) return badRequest(c,'Seleccioná el ámbito');
+    const session = memory(s.store,googleOwner(identity),area.data);
+    if (c.req.method==='GET') return c.json(await session.read());
+    if (!session.available) return c.json({error:'Memoria no disponible'},503);
+    const change = memoryChange.safeParse(await readJson(c));
+    if (!change.success) return badRequest(c,'Preferencias inválidas');
+    return c.json(await session.change(change.data));
+  });
   api.post('/prepare-draft',async c=>{
     const parsed=z.object({account:z.string(),accountId:z.string().min(1),scope:z.enum(['personal','work']),messageId:z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),consent:z.literal(true)}).safeParse(await readJson(c));
     if(!parsed.success||c.get('identity').method==='none')return badRequest(c,'Revisá el mensaje y la autorización');
@@ -770,11 +784,18 @@ export function createApiApp(s: WebServices): Hono<Env> {
     const parsed = z.object({ question: z.string().trim().min(1).max(1_000), previous:z.string().max(1000).default(''),area:areaSchema, googleAI:z.boolean().default(false) }).safeParse(await readJson(c));
     if (!parsed.success) return badRequest(c, 'Pregunta vacía o demasiado larga');
     const question = parsed.data.question;
+    const identity = c.get('identity');
+    const session = await memory(s.store,identity.method==='none'?'':googleOwner(identity),parsed.data.area)
+      .start(question,'web',s.now());
+    c.header('Cache-Control','private, no-store');
     if(c.get('identity').method!=='none' && process.env.GOOGLE_VAULT_KEY){
-      const result=await askGoogle(s.store,googleOwner(c.get('identity')),parsed.data.area,question,s.now(),tz,parsed.data.googleAI?s.ai:undefined,parsed.data.previous);
-      if(result){c.header('Cache-Control','no-store');return c.json(result)}
+      const result=await askGoogle(s.store,googleOwner(c.get('identity')),parsed.data.area,question,s.now(),tz,parsed.data.googleAI?s.ai:undefined,session.enabled ? session.previous : parsed.data.previous,session);
+      if(result){
+        await session.remember(result.answer,'google');
+        return c.json(result);
+      }
     }
-    const res = await hybridSearch({ store: s.store, embedder: s.ai, logger: s.logger }, question, 8, parsed.data.area === 'all' ? undefined : parsed.data.area);
+    const res = await hybridSearch({ store: s.store, embedder: s.ai, logger: s.logger }, session.notesQuery, 8, parsed.data.area === 'all' ? undefined : parsed.data.area);
     let items = res.items;
     if (!s.ai.isLocal) {
       const privateIds = await s.store.privateItemIds(items.map((i) => i.id));
@@ -786,10 +807,10 @@ export function createApiApp(s: WebServices): Hono<Env> {
       ...(res.excerpts?.[item.id]?.length ? { excerpts: res.excerpts[item.id] } : {}),
     }));
     if (!contexts.length) return c.json({ answer: 'No encontré notas relacionadas.', sources: [] });
-    const { system, user } = buildAnswerPrompt(question, contexts, s.now(), tz);
+    const { system, user } = buildAnswerPrompt(session.notesQuery, contexts, s.now(), tz);
     let answer: string;
     try {
-      answer = await s.ai.answer({ system, user });
+      answer = await s.ai.answer({ system: [system,session.style].filter(Boolean).join('\n'), user });
     } catch (err) {
       s.logger.error({ err }, 'Falló /api/ask');
       return c.json({ error: 'La IA no respondió. Probá la búsqueda.' }, 502);
@@ -803,6 +824,7 @@ export function createApiApp(s: WebServices): Hono<Env> {
       status: item.status,
       due_at: item.due_at,
     }));
+    await session.remember(answer,'notes');
     return c.json({ answer, sources });
   });
 

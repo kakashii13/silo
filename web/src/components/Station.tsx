@@ -1,3 +1,4 @@
+import { MailExplorer } from './MailExplorer';
 import { Summary } from './Summary';
 import { spokenSummary } from '../../../src/summary';
 import { useEffect, useRef, useState } from 'react';
@@ -21,9 +22,41 @@ type Recognition = {
   onend: () => void;
 };
 
+type HistoryItem = { id?:string; question:string; answer:string; at:number; channel?:'web'|'telegram' };
+type MemoryState = {available:boolean; enabled:boolean; style:'normal'|'brief'|'detail'; turns:HistoryItem[]};
 function Voice() {
-  const [history, remember] = useState<{ question: string; answer: string; at: number }[]>([]);
+  const [history, remember] = useState<HistoryItem[]>([]);
   const { scope } = useApp();
+  const memoryUrl = '/conversation?area=' + scope;
+  const [saved, setSaved] = useState<MemoryState>();
+  const [notice, setNotice] = useState('');
+  const revision = useRef(0);
+  async function refreshMemory(change?:object, restore=true) {
+    const id = ++revision.current;
+    try {
+      const data = change ? await post<MemoryState>(memoryUrl, change) : await api<MemoryState>(memoryUrl);
+      if (id !== revision.current) return;
+      setSaved(data);
+      setNotice('');
+      if (data.enabled || change) {
+        remember(data.turns);
+        if (restore) {
+          reply(data.turns[0]?.answer ?? '');
+          setSources([]);
+        }
+      }
+    } catch {
+      if (id === revision.current) setNotice('No se pudo actualizar la memoria. Volvé a intentarlo.');
+    }
+  }
+  useEffect(() => {
+    void refreshMemory();
+    return () => { revision.current++; };
+  }, [scope]);
+  async function updateMemory(change:object) {
+    setBusy(true);
+    try { await refreshMemory(change); } finally { setBusy(false); }
+  }
   const [sources, setSources] = useState<WorkspaceRow[]>([]);
   const [allow, setAllow] = useState(false);
   const [text, setText] = useState('');
@@ -63,6 +96,7 @@ function Voice() {
     }
   }
   async function submit(ask: boolean) {
+    revision.current++;
     setBusy(true);
     reply('');
     try {
@@ -75,7 +109,8 @@ function Voice() {
           googleAI: allow,
         });
         reply(result.answer);
-        remember((old) => [{ question: text, answer: result.answer, at: Date.now() }, ...old].slice(0, 6));
+        if (saved?.enabled) await refreshMemory(undefined,false);
+        else remember((old) => [{ question: text, answer: result.answer, at: Date.now() }, ...old].slice(0, 6));
         setText('');
         setSources(result.rows ?? []);
         setAllow(false);
@@ -154,12 +189,42 @@ function Voice() {
           </button>
         ))}
       </div>
+      {notice && <p role="alert">{notice}</p>}
+      {saved?.available && (
+        <details className="border-t border-line pt-2">
+          <summary className="cursor-pointer text-sm font-medium">
+            Memoria · {scope === 'all' ? 'Todo' : scope === 'work' ? 'Trabajo' : 'Personal'} · {saved.enabled ? 'Activa' : 'Desactivada'}
+          </summary>
+          <fieldset disabled={busy} className="mt-3 flex flex-col gap-3">
+            <p className="text-xs text-fg-3">Guardá cifrados los últimos 20 intercambios de este ámbito, incluidas respuestas de Google. El perfil vinculado comparte el historial con Telegram. Las repreguntas usan contexto durante 24 horas.</p>
+            <label><input type="checkbox" checked={saved.enabled} onChange={e=>{
+              const enabled = e.target.checked;
+              if (!enabled && !confirm('¿Desactivar la memoria y borrar el historial guardado de este ámbito?')) return;
+              void updateMemory({action:'preferences',enabled,style:saved.style});
+            }} /> Guardar conversaciones</label>
+            {saved.enabled && <>
+              <label>Estilo de las respuestas con IA
+                <select className="input mt-1" value={saved.style} onChange={e=>void updateMemory({action:'preferences',enabled:true,style:e.target.value})}>
+                  <option value="normal">Normal</option><option value="brief">Breve</option><option value="detail">Detallado</option>
+                </select>
+              </label>
+              <button className={button} onClick={()=>void refreshMemory()}>Actualizar historial</button>
+            </>}
+          </fieldset>
+        </details>
+      )}
       {history.length > 0 && (
         <div className="flex items-start justify-between gap-2">
-          <strong>{history[0]?.question}</strong>
+          <div><strong>{history[0]?.question}</strong>
+            {history[0]?.id && <button disabled={busy} className="ml-2 text-xs text-accent" onClick={()=>void updateMemory({action:'forget',id:history[0]?.id})}>Olvidar</button>}
+          </div>
           <button
             className="text-xs text-accent"
             onClick={() => {
+              if (saved?.enabled) {
+                if (confirm('¿Borrar el historial guardado de este ámbito?')) void updateMemory({action:'clear'});
+                return;
+              }
               remember([]);
               reply('');
               setSources([]);
@@ -173,8 +238,11 @@ function Voice() {
         <details>
           <summary>Consultas anteriores ({history.length - 1})</summary>
           {history.slice(1).map((h) => (
-            <article className="border-t border-line py-3" key={h.at}>
+            <article className="border-t border-line py-3" key={h.id ?? h.at}>
               <strong>{h.question}</strong>
+              {h.id && <div className="text-xs text-fg-3">{h.channel === 'telegram' ? 'Telegram' : 'Web'} · {new Date(h.at).toLocaleString('es-AR')}
+                <button disabled={busy} className="ml-2 text-accent" onClick={()=>void updateMemory({action:'forget',id:h.id})}>Olvidar</button>
+              </div>}
               <Summary text={h.answer} />
             </article>
           ))}
@@ -567,6 +635,7 @@ export function WorkspacePanel({ term }: { term?: string }) {
   const { scope } = useApp();
   const [service, select] = useState<Service>('calendar');
   const [open, show] = useState(false);
+  const [explore, setExplore] = useState(false);
   const [important, filterImportant] = useState(false);
   const search = term !== undefined;
   return (
@@ -592,20 +661,26 @@ export function WorkspacePanel({ term }: { term?: string }) {
             <button
               key={k}
               className={button + (k === service ? ' bg-accent/10 text-accent' : '')}
-              onClick={() => select(k)}
+              onClick={() => { setExplore(false); select(k); }}
             >
               {k === 'gmail' ? 'Sin leer' : names[k]}
             </button>
           ))}
         </div>
       )}
-      {!search && service === 'gmail' && (
+      {!search && (
+        <button type="button" className={button} onClick={() => setExplore(!explore)} aria-expanded={explore}>
+          {explore ? 'Volver a la vista rápida' : 'Explorar Gmail'}
+        </button>
+      )}
+      {!search && explore && <MailExplorer key={scope} />}
+      {!search && !explore && service === 'gmail' && (
         <label className="text-xs">
           <input type="checkbox" checked={important} onChange={(e) => filterImportant(e.target.checked)} /> Solo
           importantes según Gmail
         </label>
       )}
-      {(!search || open) && (
+      {(!search ? !explore : open) && (
         <Feed
           key={scope + service + term}
           service={search ? 'search' : service}

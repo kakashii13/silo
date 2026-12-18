@@ -1,4 +1,5 @@
 import { messageText } from './insights.js';
+import { bodyText, mailLabels, readThread, searchMail } from './mail.js';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
@@ -232,8 +233,24 @@ export function googleRoutes(store: Store) {
           : service === 'gmail' && account.gmailWrite && granted.has(writable[1]!),
       })) });
     }
-    if ((path === 'create' || path === 'list') && (body?.scope !== account.scope || body.email !== account.email))
+    const mail = path === 'mail-search' || path === 'mail-thread' || path === 'mail-labels';
+    if ((path === 'create' || path === 'list' || mail) && (body?.scope !== account.scope || body.email !== account.email))
       return c.json({ error: 'La cuenta o el ámbito cambió. Volvé a consultar los datos.' }, 403);
+    if (mail) {
+      // Solo lectura y sin almacenamiento: la respuesta no se cachea ni se guarda en Silo.
+      if (!account.services.includes('gmail')) return c.json({ error: 'Servicio no autorizado' }, 403);
+      c.header('Cache-Control', 'no-store');
+      const access = await refreshAccess(account);
+      const get = (url: string) => request(url, { headers: { Authorization: 'Bearer ' + access.access_token } });
+      try {
+        if (path === 'mail-labels') return c.json({ labels: await mailLabels(get) });
+        if (path === 'mail-thread') return c.json(await readThread(get, account.email, body));
+        return c.json(await searchMail(get, account.email, body));
+      } catch (err) {
+        if (err instanceof z.ZodError) return c.json({ error: 'Filtros inválidos' }, 400);
+        throw err;
+      }
+    }
     if (path === 'create') {
       if (!(body?.action === 'event' ? account.calendarWrite : body?.action === 'draft' && account.gmailWrite)) return c.json({ error: 'Primero autorizá la escritura en Configuración.' }, 403);
       const parsed = z
@@ -347,6 +364,8 @@ export type GoogleRow = {
   content?: string;
   threadId?: string;
   answered?: boolean;
+  /** true si el cuerpo se recortó o no se leyó completo (solo en consultas detalladas). */
+  truncated?: boolean;
   title: string;
   url?: string;
   date?: string;
@@ -381,12 +400,23 @@ export async function draftSource(account: Account, id: string) {
     content = messageText((await request(base + '?format=full&fields=payload', { headers })).payload ?? {}) || content;
   return { title, content };
 }
+/** Límites del asistente: Gmail devuelve hasta 15 correos y lee el cuerpo de hasta 5. */
+export const MAIL_LIMIT = 15;
+export const MAIL_BODIES = 5;
+export type GoogleListOptions = {
+  /** Correos a listar (1–15, por defecto 5). Solo aplica a Gmail. */
+  limit?: number;
+  /** Recibe avisos en castellano sobre resultados omitidos o recortados. */
+  warnings?: string[];
+  participants?: boolean;
+};
 export async function googleList(
   account: Account,
   service: Service,
   q: string,
   range?: { start: string; end: string },
   detailed = false,
+  options: GoogleListOptions = {},
 ) {
   if (!account.services.includes(service)) throw new Error('Sin permiso');
   const access = await refreshAccess(account);
@@ -422,6 +452,9 @@ export async function googleList(
           !e.recurringEventId &&
           !e.attendees?.length
         ),
+        ...(options.participants ? { snippet: 'Participantes visibles: ' +
+          ((e.attendees ?? []).map((a: {displayName?:string;email?:string}) => a.displayName || a.email)
+            .filter(Boolean).join(', ') || 'sin información') } : {}),
         title: e.summary ?? 'Ocupado',
         date: e.start.dateTime ?? e.start.date,
         url: e.htmlLink,
@@ -438,8 +471,12 @@ export async function googleList(
     for (const f of data.files ?? []) rows.push({ title: f.name, date: f.modifiedTime, url: f.webViewLink });
   } else {
     const base = 'https://gmail.googleapis.com/gmail/v1/users/me/messages';
-    const data = await get(base + '?' + new URLSearchParams({ maxResults: '5', q: mailFilter(q) || 'in:inbox' }));
+    const limit = Math.min(MAIL_LIMIT, Math.max(1, Math.trunc(options.limit ?? 5)));
+    const data = await get(base + '?' + new URLSearchParams({ maxResults: String(limit), q: mailFilter(q) || 'in:inbox' }));
+    if (data.nextPageToken)
+      options.warnings?.push(`Hay más correos que coinciden; se muestran los ${limit} más recientes. Afiná la búsqueda o usá el explorador de correo.`);
     const seen = new Set<string>();
+    let bodies = 0, skipped = 0;
     for (const m of data.messages ?? []) {
       if (m.threadId && seen.has(m.threadId)) continue;
       if (m.threadId) seen.add(m.threadId);
@@ -450,10 +487,15 @@ export async function googleList(
           '?format=full&fields=snippet,labelIds,internalDate,sizeEstimate,payload(headers)',
       );
       let content = '',
-        answered: boolean | undefined;
-      if (detailed && msg.sizeEstimate && msg.sizeEstimate <= 750000) {
+        answered: boolean | undefined,
+        truncated: boolean | undefined;
+      if (detailed && msg.sizeEstimate && msg.sizeEstimate <= 750000 && bodies < MAIL_BODIES) {
+        bodies++;
         const full = await get(base + '/' + encodeURIComponent(m.id) + '?format=full&fields=payload');
-        content = messageText(full.payload ?? {});
+        ({ text: content, truncated } = bodyText(full.payload ?? {}));
+      } else if (detailed) {
+        truncated = true;
+        skipped++;
       }
       if (detailed && m.threadId) {
         const thread = await get(
@@ -469,6 +511,7 @@ export async function googleList(
       rows.push({
         ...(content ? { content } : {}),
         ...(answered !== undefined ? { answered } : {}),
+        ...(truncated !== undefined ? { truncated } : {}),
         messageId: m.id,
         important: msg.labelIds?.includes('IMPORTANT'),
         threadId: m.threadId,
@@ -481,6 +524,8 @@ export async function googleList(
         url: 'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(account.email) + '#all/' + m.id,
       });
     }
+    if (skipped)
+      options.warnings?.push(`${skipped} correo(s) se resumen solo con su extracto: no se leyó el cuerpo completo.`);
   }
 
   return rows;
