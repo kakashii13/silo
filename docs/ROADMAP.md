@@ -80,6 +80,8 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
 
 - [x] Aplicar la propuesta provisional M2 Esfera. La PWA usa ocho franjas, el favicon usa tres y las fuentes Inter y Space Grotesk se sirven localmente.
 - [ ] Validar la instalación, los íconos y la legibilidad de ambos temas en Android, en orientación horizontal y vertical.
+- [x] Preparar el [primer avatar del búho de Silo](brand/silo-buho.png) con la paleta y las franjas de M2 Esfera.
+- [ ] Probar el recorte circular del búho a 32 y 48 px y decidir si será la cara del bot.
 - [ ] Revisar el símbolo a tamaños pequeños antes de definir la identidad final. Actualizar el avatar de Telegram cuando se apruebe.
 
 
@@ -89,7 +91,23 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
 
 ## Próximas entregas · 17 de diciembre de 2026
 
-Las integraciones y sus pruebas están en main desde el commit 35ff52a. La [auditoría de estabilidad](AUDITORIA-2026-12-17.md) incluye evidencia y pruebas de aceptación.
+La versión desplegada en Ellie corresponde al Sprint 2.5 (3207904). Pasaron 391 pruebas con PostgreSQL 17. La [auditoría de estabilidad](AUDITORIA-2026-12-17.md) documenta la base de las integraciones.
+
+### Sprint 2.6 · Rendimiento y calidad · Próximo
+
+- [ ] Diagnosticar los tiempos de espera de Gemini Flash. En una prueba con dos fuentes, Flash Lite respondió tras fallar Flash y el total fue de 35,7 s.
+- [ ] Comparar Flash y Flash Lite como modelo principal con las mismas consultas. Medir latencia mediana y p95, tokens, costo, reintentos y calidad de las citas.
+- [ ] Ajustar la selección de evidencia y el presupuesto de contexto. Objetivo orientativo de 3 a 8 segundos para consultas habituales sin perder precisión.
+- [ ] Incorporar valoración positiva o negativa por respuesta y un motivo opcional.
+- [ ] Validar en móvil las tarjetas, correcciones y creación de tareas con confirmación.
+
+### Sprint 3 · Asistente proactivo · Propuesta
+
+- [ ] Detectar compromisos y seguirlos entre días, con opción de corregirlos o cerrarlos.
+- [ ] Señalar correos importantes posiblemente pendientes de respuesta y proyectos sin actividad.
+- [ ] Enriquecer los avisos de reuniones con decisiones, conversaciones y tareas relacionadas.
+- [ ] Personalizar el resumen de la mañana con prioridades y bloqueos por proyecto.
+- [ ] Permitir elegir avisos, horarios y ámbito. Respetar silencios y evitar duplicados.
 
 ### Sprint 1 · Consolidación
 
@@ -108,7 +126,7 @@ Las integraciones y sus pruebas están en main desde el commit 35ff52a. La [audi
 - [ ] Medir latencia por operación y contrastar la estimación con la facturación antes de ampliar la indexación.
 - [ ] Comprobar durante una semana las entregas reales y la ausencia de duplicados en ambos canales.
 
-El detalle de las entregas sigue abajo. La planificación diaria y la detección de compromisos quedan para después de validar esta base.
+El detalle de las entregas sigue abajo. Silo ya identifica compromisos al preguntar. El seguimiento automático queda propuesto para el Sprint 3.
 
 ### Prioridad 1 · Conexiones estables y permisos
 
@@ -123,6 +141,7 @@ El detalle de las entregas sigue abajo. La planificación diaria y la detección
 - [ ] Extender los filtros de fecha a Telegram, Mapa y búsqueda híbrida. Aplicarlos antes de paginar y respetar la zona horaria del servidor.
 - [x] Ampliar la búsqueda de Gmail más allá de los cinco mensajes recientes por cuenta. Indicar cuándo se usó un extracto o se omitieron mensajes y permitir cargar más conversaciones.
 - [x] Memoria voluntaria por ámbito, historial cifrado compartido entre web y Telegram, repreguntas y preferencias de estilo. Ver [uso y límites](GOOGLE.md).
+- [x] Sprint 2.4 · Priorizar evidencia, validar citas, reintentar síntesis inválidas y agrupar avisos técnicos.
 - [x] Sprint 2.5 · Agrupar respuestas combinadas con IA por proyecto, distinguir compromisos e inferencias, corregir estados en memoria cifrada y confirmar la creación de tareas desde la web.
 - [x] Combinar notas, tareas, correos, eventos y metadatos de Drive con referencias en Hoy, Buscar y Telegram. Las sugerencias son de solo lectura.
 - [ ] Completar la sincronización de Calendar con proyectos y tareas de Silo. Resolver cambios simultáneos, cancelaciones y recurrencias sin duplicar recordatorios.
