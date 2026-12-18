@@ -1,3 +1,4 @@
+import { runBriefs, runReminderTick } from './reminders/briefs.js';
 import { readFile } from 'node:fs/promises';
 import { createAiService } from './ai/service.js';
 import { BOT_COMMANDS, createBot, setupBot } from './bot/bot.js';
@@ -6,6 +7,7 @@ import { TelegramMessenger } from './bot/telegram-messenger.js';
 import { loadConfig, scheduleConfigFrom } from './config.js';
 import { runMigrations } from './db/migrate.js';
 import { createPool } from './db/pool.js';
+import { pgBriefLease } from './db/brief-lease.js';
 import { PgStore } from './db/store.js';
 import { fetchLinkSnapshot } from './extract/links.js';
 import { extractPdfText } from './extract/pdf.js';
@@ -64,6 +66,8 @@ async function main(): Promise<void> {
     now,
   };
   const ritualDeps = { store, messenger, logger, schedule, chatId, now };
+  // Reserva atómica en Postgres (reloj de la base) para que una sola instancia entregue resúmenes.
+  const briefLease = pgBriefLease(pool);
 
   const queue = await startQueue(
     {
@@ -93,7 +97,11 @@ async function main(): Promise<void> {
         }
       },
       dispatchReminders: async () => {
-        await dispatchReminders(ritualDeps);
+        await runReminderTick(
+          () => dispatchReminders(ritualDeps),
+          () => runBriefs(ritualDeps, undefined, briefLease),
+          (err) => logger.warn({ err: err instanceof Error ? err.name : 'Error' }, 'Falló el resumen de Google'),
+        );
       },
       morningBriefing: async () => {
         await morningBriefing(ritualDeps);

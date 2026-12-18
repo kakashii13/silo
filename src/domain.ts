@@ -138,6 +138,9 @@ export type Attachment = {
 export type NewAttachment = Pick<Attachment, 'kind'> &
   Partial<Pick<Attachment, 'storage_path' | 'source_url' | 'mime_type' | 'original_filename' | 'extracted_text' | 'metadata'>>;
 
+export const MAX_REMINDER_ATTEMPTS = 5;
+export const REMINDER_DISPATCH_STATE_KEY = 'reminder_dispatch_state';
+
 export type Reminder = {
   id: string;
   item_id: string;
@@ -146,6 +149,14 @@ export type Reminder = {
   attempts: number;
   last_sent_at: Date | null;
   created_at: Date;
+};
+
+export type ReminderFailure = {
+  at: Date;
+  nextRetryAt: Date | null;
+  error: string;
+  permanent?: boolean;
+  leaseToken?: string;
 };
 
 export type Correction = {
@@ -163,6 +174,22 @@ export type NewCorrection = Omit<Correction, 'id' | 'created_at'>;
 export type DueReminder = {
   reminder: Reminder;
   item: Item;
+};
+
+export type DueReminderCursor = {
+  triggerAt: Date;
+  createdAt: Date;
+  id: string;
+};
+
+export type ListDueRemindersOptions = {
+  limit?: number;
+  after?: DueReminderCursor;
+};
+
+export type ClaimRemindersOptions = {
+  /** Si es true, exige que `leaseToken` ya posea una reserva activa y vigente para renovarla. */
+  renewOnly?: boolean;
 };
 
 export type SearchHit = {
@@ -224,6 +251,7 @@ export const ITEM_SORTS = ['due', 'recent', 'updated', 'priority', 'title'] as c
 export type ItemSort = (typeof ITEM_SORTS)[number];
 
 export type ItemListFilter = {
+  period?: { field: 'created_at' | 'updated_at' | 'due_at'; from?: Date; before?: Date; missing: boolean };
   scope?: Scope;
   kind?: Kind;
   /** Varios tipos a la vez (se combina con `kind` si ambos vienen). */
@@ -321,16 +349,16 @@ export interface Store {
   getStats(sinceDayStart: Date): Promise<DashboardStats>;
 
   // Búsqueda
-  fullTextSearch(query: string, limit: number): Promise<SearchHit[]>;
-  vectorSearch(embedding: number[], limit: number): Promise<SearchHit[]>;
-  fallbackSearch(query: string, limit: number): Promise<SearchHit[]>;
+  fullTextSearch(query: string, limit: number, scope?: Scope): Promise<SearchHit[]>;
+  vectorSearch(embedding: number[], limit: number, scope?: Scope): Promise<SearchHit[]>;
+  fallbackSearch(query: string, limit: number, scope?: Scope): Promise<SearchHit[]>;
 
   // Chunks (RAG profundo sobre PDFs, links y notas largas)
   /** Reemplaza atómicamente todos los chunks del ítem. */
   replaceItemChunks(itemId: string, chunks: NewItemChunk[]): Promise<void>;
-  fullTextSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]>;
-  vectorSearchChunks(embedding: number[], limit: number): Promise<ChunkSearchHit[]>;
-  fallbackSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]>;
+  fullTextSearchChunks(query: string, limit: number, scope?: Scope): Promise<ChunkSearchHit[]>;
+  vectorSearchChunks(embedding: number[], limit: number, scope?: Scope): Promise<ChunkSearchHit[]>;
+  fallbackSearchChunks(query: string, limit: number, scope?: Scope): Promise<ChunkSearchHit[]>;
   /** Devuelve los chunks en el mismo orden que `ids` (omitiendo inexistentes). */
   getChunksByIds(ids: string[]): Promise<ItemChunk[]>;
 
@@ -348,8 +376,17 @@ export interface Store {
   // Recordatorios
   scheduleReminder(itemId: string, triggerAt: Date, status?: ReminderStatus): Promise<Reminder>;
   cancelReminders(itemId: string): Promise<void>;
-  listDueReminders(now: Date): Promise<DueReminder[]>;
-  markRemindersSent(ids: string[], at: Date): Promise<void>;
+  listDueReminders(now: Date, options?: ListDueRemindersOptions): Promise<DueReminder[]>;
+  claimReminders(
+    ids: string[],
+    leaseToken: string,
+    now: Date,
+    leaseMs: number,
+    options?: ClaimRemindersOptions,
+  ): Promise<DueReminder[]>;
+  markRemindersSent(ids: string[], at: Date, leaseToken?: string): Promise<void>;
+  failReminders(ids: string[], failure: ReminderFailure): Promise<void>;
+  releaseReminders(ids: string[], leaseToken: string, now?: Date, deferUntil?: Date): Promise<void>;
   completeReminders(itemId: string): Promise<void>;
 
   // Correcciones

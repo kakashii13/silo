@@ -1,3 +1,4 @@
+import { useDates } from '../components/Dates';
 // Vista Tareas (#tareas, alias #pendientes): abiertas / hechas, agrupaciones (prioridad, proyecto,
 // fecha, estado), filtros combinables (proyecto, prioridad, persona, etiqueta, texto) y paginación.
 import { ListChecks, PartyPopper, Plus, Search, Settings2, X } from 'lucide-react';
@@ -128,9 +129,10 @@ export function Tareas() {
     if (projectId && projectId !== 'none' && projects.length && !projects.some((p) => p.id === projectId)) setProjectId('');
   }, [projects, projectId]);
 
+  const dates = useDates('due_at');
   const paged = usePagedItems(
     {
-      view: 'tareas',
+      ...dates.params, view: 'tareas',
       scope: scopeParam,
       projectId,
       status: done ? 'done' : '',
@@ -150,7 +152,7 @@ export function Tareas() {
   const visibleProjects = projects.filter((p) => scope === 'all' || p.scope === scope);
   const people = facets.data?.people ?? [];
   const tags = facets.data?.tags ?? [];
-  const filtered = Boolean(projectId || priority || person || tag || q.trim());
+  const filtered = Boolean(dates.active || projectId || priority || person || tag || q.trim());
   const groups = paged.items ? groupItems(paged.items, groupBy, projectById).filter((g) => g.items.length) : [];
   const showScope = scope === 'all';
   const visibleIds = paged.items?.map((i) => i.id) ?? [];
@@ -158,6 +160,7 @@ export function Tareas() {
   return (
     <SelectionContext.Provider value={selection}>
     <div className="flex flex-col gap-4">
+      {dates.controls}
       <div className="flex flex-wrap items-center gap-2">
         <Segmented<'open' | 'done'>
           label="Estado"
@@ -252,6 +255,7 @@ export function Tareas() {
             variant="ghost"
             icon={X}
             onClick={() => {
+              dates.reset();
               setProjectId('');
               setPriority('');
               setPerson('');

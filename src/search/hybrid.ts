@@ -40,6 +40,7 @@ export async function hybridSearch(
   deps: { store: Store; embedder: Embedder; logger: Logger },
   query: string,
   limit = 8,
+  scope?: 'personal' | 'work',
 ): Promise<HybridSearchResult> {
   const q = query.trim();
   if (!q) return { items: [], mode: 'empty' };
@@ -47,11 +48,11 @@ export async function hybridSearch(
   const { store, logger } = deps;
 
   const [fts, chunkFts, vectors] = await Promise.all([
-    store.fullTextSearch(q, candidates).catch((err) => {
+    store.fullTextSearch(q, candidates, scope).catch((err) => {
       logger.warn({ err }, 'Falló la búsqueda full-text');
       return [] as SearchHit[];
     }),
-    store.fullTextSearchChunks(q, candidates).catch((err) => {
+    store.fullTextSearchChunks(q, candidates, scope).catch((err) => {
       logger.warn({ err }, 'Falló la búsqueda full-text en chunks');
       return [] as ChunkSearchHit[];
     }),
@@ -65,11 +66,11 @@ export async function hybridSearch(
       }
       if (!emb) return { vec: [], chunkVec: [] };
       const [vec, chunkVec] = await Promise.all([
-        store.vectorSearch(emb, candidates).catch((err) => {
+        store.vectorSearch(emb, candidates, scope).catch((err) => {
           logger.warn({ err }, 'Falló la búsqueda vectorial');
           return [] as SearchHit[];
         }),
-        store.vectorSearchChunks(emb, candidates).catch((err) => {
+        store.vectorSearchChunks(emb, candidates, scope).catch((err) => {
           logger.warn({ err }, 'Falló la búsqueda vectorial en chunks');
           return [] as ChunkSearchHit[];
         }),
@@ -89,11 +90,11 @@ export async function hybridSearch(
 
   if (fused.length === 0) {
     const [fb, fbChunks] = await Promise.all([
-      store.fallbackSearch(q, limit).catch((err) => {
+      store.fallbackSearch(q, limit, scope).catch((err) => {
         logger.warn({ err }, 'Falló la búsqueda de respaldo');
         return [] as SearchHit[];
       }),
-      store.fallbackSearchChunks(q, candidates).catch((err) => {
+      store.fallbackSearchChunks(q, candidates, scope).catch((err) => {
         logger.warn({ err }, 'Falló la búsqueda de respaldo en chunks');
         return [] as ChunkSearchHit[];
       }),
@@ -104,7 +105,7 @@ export async function hybridSearch(
     mode = fused.length ? 'fallback' : 'empty';
   }
 
-  const items = await store.getItemsByIds(fused.map((f) => f.id));
+  const items = (await store.getItemsByIds(fused.map((f) => f.id))).filter(i => !scope || i.scope === scope);
   const result: HybridSearchResult = { items, mode };
 
   if (chunkRanking.length > 0 && items.length > 0) {
@@ -124,7 +125,9 @@ export async function hybridSearch(
       try {
         const chunks = await store.getChunksByIds(selected);
         const excerpts: Record<string, string[]> = {};
-        for (const ch of chunks) (excerpts[ch.item_id] ??= []).push(ch.content);
+        for (const ch of chunks) {
+          if (wanted.has(ch.item_id)) (excerpts[ch.item_id] ??= []).push(ch.content);
+        }
         if (Object.keys(excerpts).length > 0) result.excerpts = excerpts;
       } catch (err) {
         logger.warn({ err }, 'No se pudieron leer los fragmentos de chunks');

@@ -1,3 +1,4 @@
+import { useDates } from '../components/Dates';
 // Vista Biblioteca: explorador de Notas, Docs e Ideas con filtros, nube de etiquetas, orden,
 // lista/grilla y paginación real ("Cargar más").
 import { BookOpen, LayoutGrid, List, Plus, Search, X } from 'lucide-react';
@@ -74,15 +75,17 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
   }, [presetProjectId, presetNonce]);
 
   const kinds = kind || 'note,doc,idea';
-  const paged = usePagedItems({ view: 'biblioteca', scope: scopeParam, kinds, projectId, sort, tag, q: qDebounced }, PAGE);
+  const dates = useDates('created_at');
+  const paged = usePagedItems({ ...dates.params, view: 'biblioteca', scope: scopeParam, kinds, projectId, sort, tag, q: qDebounced }, PAGE);
   const facets = useAsync(() => api<Facets>(`/facets${qs({ kinds, scope: scopeParam, projectId })}`), [kinds, scopeParam, projectId, version]);
 
   const visibleProjects = projects.filter((p) => scope === 'all' || p.scope === scope);
   const tags = facets.data?.tags ?? [];
   const shownTags = allTags ? tags : tags.slice(0, TAGS_COLLAPSED);
-  const filtered = Boolean(kind || projectId || tag || q.trim());
+  const filtered = Boolean(dates.active || kind || projectId || tag || q.trim());
   const visibleIds = paged.items?.map((i) => i.id) ?? [];
   const clear = () => {
+    dates.reset();
     setKind('');
     setProjectId('');
     setTag('');
@@ -93,6 +96,7 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
   return (
     <SelectionContext.Provider value={selection}>
     <div className="flex flex-col gap-4">
+      {dates.controls}
       <div className="flex flex-wrap items-center gap-2">
         <div className="scroll-x" role="group" aria-label="Tipo">
           {KIND_PILLS.map(([k, label]) => (

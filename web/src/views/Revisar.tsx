@@ -1,3 +1,4 @@
+import { useDates } from '../components/Dates';
 // Vista Revisar: triage rápido de capturas con baja confianza.
 import { Archive, Check, CheckCheck, ThumbsUp } from 'lucide-react';
 import { useState } from 'react';
@@ -99,12 +100,14 @@ function ReviewCard({ initial }: { initial: Item }) {
 
 export function Revisar() {
   const { scopeParam, version } = useApp();
-  const { data, error, loading } = useAsync(() => api<{ items: Item[] }>(`/items${qs({ view: 'revisar', scope: scopeParam, limit: 50 })}`), [scopeParam, version]);
+  const dates = useDates('created_at');
+  const { data, error, loading } = useAsync(() => api<{ items: Item[] }>(`/items${qs({ ...dates.params, view: 'revisar', scope: scopeParam, limit: 50 })}`), [scopeParam, version, dates.key]);
   if (error && !data) return <ErrorBox>{error.message}</ErrorBox>;
   if (!data) return loading ? <Loading /> : null;
-  if (!data.items.length) return <Empty icon={CheckCheck} title="No hay nada para revisar" />;
+  if (!data.items.length) return <>{dates.controls}<Empty icon={CheckCheck} title="No hay nada para revisar" /></>;
   return (
     <div className="flex flex-col gap-3">
+      {dates.controls}
       <p className="text-sm text-fg-3">Confirmá o corregí lo que la IA no tenía claro. Cada corrección le enseña a Silo.</p>
       {data.items.map((i) => (
         <ReviewCard key={`${i.id}:${i.updated_at}`} initial={i} />

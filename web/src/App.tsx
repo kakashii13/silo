@@ -1,3 +1,4 @@
+import { Google } from './components/Station';
 // Shell de la app: auth fail-closed, sidebar con proyectos (≥768px) / barra inferior + drawer (móvil), topbar y router.
 import {
   Bell,
@@ -240,11 +241,16 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
     return () => window.removeEventListener('keydown', onKey);
   }, [captureOpen, setCaptureOpen, openCreateModal]);
 
+  const settings=useRef<HTMLDialogElement>(null);
   const wide =
-    route.name === 'mapa' ? 'max-w-[1400px]' : route.name === 'biblioteca' || route.name === 'proyecto' || route.name === 'semanal' ? 'max-w-5xl' : 'max-w-3xl';
+    route.name === 'mapa' ? 'max-w-[1400px]' : route.name === 'hoy' || route.name === 'biblioteca' || route.name === 'proyecto' || route.name === 'semanal' ? 'max-w-5xl' : 'max-w-3xl';
 
   return (
     <div className="min-h-dvh md:pl-60">
+      <dialog id="workspace-settings" ref={settings} className="m-auto w-[min(92vw,36rem)] rounded-2xl bg-surface p-4 text-fg backdrop:bg-black/60">
+        <div className="mb-3 flex justify-between"><strong>Configuración</strong><button onClick={()=>settings.current?.close()}>Cerrar ×</button></div>
+        <Google key={app.scope}/>
+      </dialog>
       {/* Sidebar (desktop) */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-line bg-canvas px-3 py-4 md:flex" aria-label="Navegación principal">
         <SidebarContent activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} />
@@ -262,10 +268,10 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
           <>
             <TopBar title={title} onMenu={() => setDrawerOpen(true)} />
             <main id="view" className={cx('mx-auto w-full px-4 pt-5 pb-28 md:px-8 md:pb-12', wide)} tabIndex={-1}>
-              {route.name === 'hoy' ? <Hoy /> : null}
+              {route.name === 'hoy' ? <Hoy key={app.scope} /> : null}
               {route.name === 'tareas' ? <Tareas /> : null}
               {route.name === 'biblioteca' ? <Biblioteca presetProjectId={route.projectId} presetNonce={route} /> : null}
-              {route.name === 'buscar' ? <Buscar /> : null}
+              {route.name === 'buscar' ? <Buscar key={app.scope} /> : null}
               {route.name === 'revisar' ? <Revisar /> : null}
               {route.name === 'mapa' ? <Mapa /> : null}
               {route.name === 'proyecto' ? <Proyecto slug={route.slug} /> : null}
@@ -293,7 +299,7 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
       <CaptureModal />
       <CreateItemModal />
       {projectsManagerOpen ? <ProjectsManager onClose={() => setProjectsManagerOpen(false)} onArchived={() => undefined} /> : null}
-      {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} setTheme={setTheme} /> : null}
+      {paletteOpen ? <CommandPalette key={app.scope} onClose={() => setPaletteOpen(false)} setTheme={setTheme} /> : null}
     </div>
   );
 }
@@ -412,6 +418,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
       </div>
 
       <div className="flex flex-col gap-2 border-t border-line px-1 pt-3">
+        <Button variant="ghost" icon={Settings2} onClick={after(()=>document.querySelector<HTMLDialogElement>('#workspace-settings')?.showModal())}>Configuración</Button>
         {app.auth.email ? (
           <span className="truncate text-[0.78rem] text-fg-3" title={app.auth.email} data-testid="who">
             {app.auth.email}

@@ -1,3 +1,5 @@
+import { telegramSummary } from '../summary.js';
+import {askGoogle,intent,questionArea} from '../http/workspace.js';
 import { Bot, type Context } from 'grammy';
 import type { Logger } from 'pino';
 import type { AiService } from '../ai/service.js';
@@ -108,10 +110,14 @@ export function setupBot(bot: Bot, s: BotServices): void {
     await ctx.reply(formatWeeklyReviewTelegram(data, config.TIMEZONE, now), HTML);
   });
 
+  function noteScope(text: string) {
+    const area = questionArea(text);
+    return area === 'all' ? undefined : area;
+  }
   bot.command('buscar', async (ctx) => {
     const q = ctx.match.trim();
     if (!q) return void (await ctx.reply('Uso: /buscar <texto>'));
-    const res = await hybridSearch({ store, embedder: s.ai, logger }, q, 10);
+    const res = await hybridSearch({ store, embedder: s.ai, logger }, q, 10, noteScope(q));
     if (!res.items.length) return void (await ctx.reply(`🔎 Nada para “${escapeHtml(q)}”.`, HTML));
     const now = s.now();
     const lines = res.items.map((i, idx) => itemLine(i, config.TIMEZONE, now, idx + 1));
@@ -119,11 +125,32 @@ export function setupBot(bot: Bot, s: BotServices): void {
     await ctx.reply([`🔎 <b>${escapeHtml(q)}</b>${mode}`, ...lines].join('\n'), HTML);
   });
 
+  let lastQuestion='', lastTime=0;
   const ask = async (ctx: Context, question: string) => {
     if (!question) return void (await ctx.reply('Uso: /preguntar <pregunta> — o empezá el mensaje con ¿'));
+    const owner=process.env.GOOGLE_TELEGRAM_OWNER;
+    if (Date.now() - lastTime >= 600000) lastQuestion = '';
+    if(owner && ctx.chat?.type==='private' && (intent(question)||/^con ia[: ]/i.test(question)||lastQuestion)){
+      try{
+        const useAI=/^con ia[: ]/i.test(question);
+        const result=await askGoogle(store,owner,'all',question.replace(/^con ia[: ]+/i,''),s.now(),config.TIMEZONE,useAI?s.ai:undefined,lastQuestion);
+        if(result){
+          if (intent(question) || questionArea(question)) {
+            const service = intent(lastQuestion)?.service;
+            lastQuestion = (intent(question) || !service ? '' : service + ' ') + question.replace(/^con ia[: ]+/i,'');
+          }
+          lastTime=Date.now();
+          for (const part of telegramSummary(result.answer)) {
+            await ctx.reply(part, { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, protect_content: true });
+          }
+          return;
+        }
+      }catch{await ctx.reply('No pude consultar Google. Revisá las conexiones en Silo.');return}
+    }
+    lastQuestion = '';
     const status = await ctx.reply('🤔 Buscando en tus notas...');
     try {
-      const res = await hybridSearch({ store, embedder: s.ai, logger }, question, 8);
+      const res = await hybridSearch({ store, embedder: s.ai, logger }, question, 8, noteScope(question));
       let items = res.items;
       if (!s.ai.isLocal) {
         const privateIds = await store.privateItemIds(items.map((i) => i.id));
@@ -232,7 +259,7 @@ export function setupBot(bot: Bot, s: BotServices): void {
     }
 
     // Pregunta directa: "¿cuándo era la reunión con X?"
-    if (msg.text && isDirectQuestion(msg.text)) {
+    if (msg.text && (isDirectQuestion(msg.text) || (process.env.GOOGLE_TELEGRAM_OWNER && intent(msg.text) && /^(?:haceme un resumen|resum[ií]|mostrame|consult[aá])\b/i.test(msg.text)))) {
       await ask(ctx, stripQuestionMark(msg.text.trim().replace(/^¿/, '')));
       return;
     }

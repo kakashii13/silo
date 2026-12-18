@@ -87,7 +87,7 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
     }
     setLoadingItems(true);
     const t = window.setTimeout(() => {
-      api<ItemsPage>(`/items${qs({ q: text, limit: 8 })}`)
+      api<ItemsPage>(`/items${qs({ q: text, limit: 8, scope: app.scopeParam })}`)
         .then((d) => {
           if (req === reqRef.current) setItems({ q: text, list: d.items });
         })
@@ -115,8 +115,8 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
     const out: Command[] = [];
     if (text.length >= 3) {
       out.push(
-        { id: 'ask', group: 'Acciones rápidas', pinned: true, fallback: true, icon: MessageSquareText, label: `Preguntar a Silo (RAG): «${truncate(text, 60)}»`, run: () => requestSearch(text, 'ask') },
-        { id: 'hybrid', group: 'Acciones rápidas', pinned: true, fallback: true, icon: Search, label: `Búsqueda híbrida: «${truncate(text, 60)}»`, run: () => requestSearch(text, 'search') },
+        { id: 'ask', group: 'Acciones rápidas', pinned: true, fallback: true, icon: MessageSquareText, label: `Preguntar a Silo (RAG): «${truncate(text, 60)}»`, run: () => requestSearch(text, 'ask', app.scope) },
+        { id: 'hybrid', group: 'Acciones rápidas', pinned: true, fallback: true, icon: Search, label: `Búsqueda híbrida: «${truncate(text, 60)}»`, run: () => requestSearch(text, 'search', app.scope) },
       );
     }
     const scopeCmd = (value: ScopeFilter, label: string, icon: LucideIcon) => ({
@@ -163,6 +163,7 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
       out.push({ id: `view-${key}`, group: 'Vistas', icon, label, hint, keywords: `ir a vista ${key}`, run: () => go(`#${key}`) });
     }
     for (const p of projects) {
+      if (app.scope !== 'all' && p.scope !== app.scope) continue;
       const n = p.counts?.totalActive ?? 0;
       out.push({
         id: `project-${p.id}`,
@@ -186,7 +187,7 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
     });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, projects, unassignedCounts]);
+  }, [text, projects, unassignedCounts, app.scope]);
 
   const visible = useMemo(() => {
     const tokens = norm(text).split(/\s+/).filter(Boolean);

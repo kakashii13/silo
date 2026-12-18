@@ -1,3 +1,6 @@
+import { Summary } from '../components/Summary';
+import {WorkspacePanel} from '../components/Station';
+import { useDates } from '../components/Dates';
 // Vista Buscar: búsqueda híbrida (con extractos Deep RAG), Preguntar (RAG con citas) y Recientes.
 import { Loader2, MessageSquareText, Search, SearchX, Sparkles, Archive as Jar } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -11,17 +14,21 @@ import type { AskResult, Item, Kind, SearchResult } from '../lib/types';
 
 type Mode = 'search' | 'ask';
 // Estado que sobrevive al cambiar de vista (no a recargar).
-const mem: { q: string; mode: Mode; kind: Kind | ''; answer: (AskResult & { question: string }) | null } = { q: '', mode: 'search', kind: '', answer: null };
+const initial: { q: string; mode: Mode; kind: Kind | ''; answer: (AskResult & { question: string }) | null } = { q: '', mode: 'search', kind: '', answer: null };
 
 const SEARCH_EVENT = 'silo:search';
 /** Pregunta pendiente (lanzada desde la paleta de comandos) que Buscar ejecuta al montarse. */
-let pendingAsk: string | null = null;
+const searches = { all: { ...initial }, work: { ...initial }, personal: { ...initial } };
+type SearchScope = keyof typeof searches;
+const pending = new Map<SearchScope, string>();
 
 /** Abre #buscar con el texto y el modo dados; en modo "ask" dispara la pregunta (RAG) directamente. */
-export function requestSearch(q: string, mode: Mode): void {
+export function requestSearch(q: string, mode: Mode, scope: SearchScope): void {
+  const mem = searches[scope];
   mem.q = q;
   mem.mode = mode;
-  if (mode === 'ask') pendingAsk = q;
+  if (mode === 'ask') pending.set(scope, q);
+  else pending.delete(scope);
   window.dispatchEvent(new CustomEvent(SEARCH_EVENT));
   go('#buscar');
 }
@@ -36,11 +43,13 @@ const KIND_FILTERS: Array<[Kind | '', string]> = [
 ];
 
 export function Buscar() {
+  const dates = useDates('created_at');
   const { scope, scopeParam, version } = useApp();
+  const mem = searches[scope];
   const [q, setQState] = useState(mem.q);
   const [mode, setModeState] = useState<Mode>(mem.mode);
   const [kind, setKindState] = useState<Kind | ''>(mem.kind);
-  const [answer, setAnswerState] = useState(mem.answer);
+  const [answer, setAnswerState] = useState<typeof initial.answer>(null);
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [results, setResults] = useState<{ q: string; data: SearchResult } | null>(null);
@@ -52,7 +61,7 @@ export function Buscar() {
   const setQ = (v: string) => setQState((mem.q = v));
   const setMode = (v: Mode) => setModeState((mem.mode = v));
   const setKind = (v: Kind | '') => setKindState((mem.kind = v));
-  const setAnswer = (v: typeof mem.answer) => setAnswerState((mem.answer = v));
+  const setAnswer = (v: typeof initial.answer) => setAnswerState(v);
 
   // Búsqueda en vivo (sólo en modo Buscar).
   useEffect(() => {
@@ -62,13 +71,13 @@ export function Buscar() {
     const t = window.setTimeout(
       async () => {
         try {
-          if (!query) {
-            const data = await api<{ items: Item[] }>(`/items${qs({ view: 'recientes', scope: scopeParam, kind, limit: 40 })}`);
+          if (!query || dates.active) {
+            const data = await api<{ items: Item[] }>(`/items${qs({ ...dates.params, view: 'recientes', q: query, scope: scopeParam, kind: query ? "" : kind, limit: 40 })}`);
             if (token !== reqToken.current) return;
             setRecent(data.items);
-            setResults(null);
+            setResults(query ? { q: query, data: { items: data.items, mode: "text" } } : null);
           } else {
-            const data = await api<SearchResult>(`/search${qs({ q: query, limit: 25 })}`);
+            const data = await api<SearchResult>(`/search${qs({ q: query, limit: 25, scope: scopeParam })}`);
             if (token !== reqToken.current) return;
             setResults({ q: query, data });
           }
@@ -80,7 +89,7 @@ export function Buscar() {
       query ? 220 : 0,
     );
     return () => window.clearTimeout(t);
-  }, [q, mode, kind, scopeParam, version]);
+  }, [q, mode, kind, scopeParam, version, dates.key]);
 
   const ask = async (text?: string) => {
     const question = (text ?? q).trim();
@@ -88,7 +97,7 @@ export function Buscar() {
     setAsking(true);
     setAskError(null);
     try {
-      const data = await api<AskResult>('/ask', { method: 'POST', body: { question } });
+      const data = await api<AskResult>('/ask', { method: 'POST', body: { question, area:scope } });
       setAnswer({ question, ...data });
     } catch (err) {
       setAskError(err instanceof Error ? err.message : 'Error');
@@ -104,9 +113,9 @@ export function Buscar() {
     const sync = () => {
       setQState(mem.q);
       setModeState(mem.mode);
-      if (pendingAsk) {
-        const question = pendingAsk;
-        pendingAsk = null;
+      const question = pending.get(scope);
+      if (question) {
+        pending.delete(scope);
         void askRef.current(question);
       }
     };
@@ -119,6 +128,7 @@ export function Buscar() {
 
   return (
     <div className="flex flex-col gap-4">
+      {mode !== 'ask' && dates.controls}
       <form
         role="search"
         className="relative"
@@ -164,6 +174,7 @@ export function Buscar() {
         <AskPanel answer={answer} asking={asking} error={askError} />
       ) : (
         <>
+          {q.trim() && !dates.active && <WorkspacePanel key={q+scope} term={q.trim()}/>}
           {error ? <ErrorBox>{error}</ErrorBox> : null}
           {!q.trim() ? (
             <>
@@ -195,22 +206,22 @@ export function Buscar() {
   );
 }
 
-function AskPanel({ answer, asking, error }: { answer: typeof mem.answer; asking: boolean; error: string | null }) {
+function AskPanel({ answer, asking, error }: { answer: typeof initial.answer; asking: boolean; error: string | null }) {
   if (asking)
     return (
       <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-4 text-sm text-fg-2">
         <Loader2 className="size-4 animate-spin" aria-hidden />
-        Buscando en tus notas…
+        Buscando…
       </div>
     );
   if (error) return <ErrorBox>{error}</ErrorBox>;
-  if (!answer) return <p className="text-sm text-fg-3">Respuesta generada con IA sólo a partir de tus notas, con fuentes citadas. Las capturas #privado no se envían a IA externa.</p>;
+  if (!answer) return <p className="text-sm text-fg-3">Consultá tus notas o pedí extractos de Gmail, Agenda y Drive. Las capturas #privado no se envían a IA externa.</p>;
   const byN = new Map(answer.sources.map((s) => [s.n, s]));
   const parts = answer.answer.split(/(\[\d+\])/g);
   return (
     <div className="rounded-2xl border border-line bg-surface p-5">
       <div className="mb-3 text-[0.8rem] font-medium text-fg-3">{answer.question}</div>
-      <div className="text-[0.98rem] leading-relaxed whitespace-pre-wrap text-fg">
+      {!answer.sources.length ? <Summary text={answer.answer} /> : <div className="text-[0.98rem] leading-relaxed whitespace-pre-wrap text-fg">
         {parts.map((part, i) => {
           const m = /^\[(\d+)\]$/.exec(part);
           const src = m ? byN.get(Number(m[1])) : undefined;
@@ -222,7 +233,7 @@ function AskPanel({ answer, asking, error }: { answer: typeof mem.answer; asking
             );
           return part ? <span key={i}>{part}</span> : null;
         })}
-      </div>
+      </div>}
       {answer.sources.length ? (
         <div className="mt-5 border-t border-line pt-4">
           <div className="mb-2 text-[0.75rem] font-semibold tracking-wider text-fg-3 uppercase">Fuentes</div>

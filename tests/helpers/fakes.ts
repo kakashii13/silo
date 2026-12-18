@@ -6,9 +6,11 @@ import type {
   Attachment,
   CaptureStatus,
   ChunkSearchHit,
+  ClaimRemindersOptions,
   Correction,
   DashboardStats,
   DueReminder,
+  DueReminderCursor,
   FacetValue,
   Item,
   ItemChunk,
@@ -18,6 +20,7 @@ import type {
   ItemListFilter,
   ItemPatch,
   LinkRelation,
+  ListDueRemindersOptions,
   NewAttachment,
   NewCapture,
   NewCorrection,
@@ -29,12 +32,14 @@ import type {
   ProjectPatch,
   RawCapture,
   Reminder,
+  ReminderFailure,
   ReminderStatus,
   Scope,
   SearchHit,
   SemanticPair,
   Store,
 } from '../../src/domain.js';
+import { MAX_REMINDER_ATTEMPTS, REMINDER_DISPATCH_STATE_KEY } from '../../src/domain.js';
 import type { Messenger } from '../../src/messenger.js';
 
 export class FakeStore implements Store {
@@ -242,6 +247,11 @@ export class FakeStore implements Store {
     if (person && !i.people.some((p) => p.toLowerCase() === person)) return false;
     if (filter.updatedSince && i.updated_at < filter.updatedSince) return false;
     if (filter.updatedBefore && i.updated_at >= filter.updatedBefore) return false;
+    if (filter.period) {
+      const { field, from, before, missing } = filter.period;
+      const value = field === 'due_at' ? i.due_at ?? i.remind_at : i[field];
+      if ((missing && value) || (from && (!value || value < from)) || (before && (!value || value >= before))) return false;
+    }
     if (filter.createdSince && i.created_at < filter.createdSince) return false;
     const q = filter.q?.trim().toLowerCase();
     if (q && !i.title.toLowerCase().includes(q) && !(i.summary ?? '').toLowerCase().includes(q)) return false;
@@ -432,6 +442,64 @@ export class FakeStore implements Store {
     }
     return [...pairs.values()].sort((x, y) => y.score - x.score);
   }
+  private readReminderState(): Record<
+    string,
+    {
+      itemId?: string;
+      ownerToken?: string;
+      leaseToken?: string;
+      leaseUntil?: string;
+      nextRetryAt?: string;
+      lastError?: string;
+      permanentFailure?: boolean;
+      updatedAt?: string;
+    }
+  > {
+    const raw = this.settings.get(REMINDER_DISPATCH_STATE_KEY) as
+      | {
+          reminders?: Record<
+            string,
+            {
+              itemId?: string;
+              ownerToken?: string;
+              leaseToken?: string;
+              leaseUntil?: string;
+              nextRetryAt?: string;
+              lastError?: string;
+              permanentFailure?: boolean;
+              updatedAt?: string;
+            }
+          >;
+        }
+      | undefined;
+    const entries = raw && typeof raw === 'object' && raw.reminders ? { ...raw.reminders } : {};
+    const activeIds = new Set(
+      this.reminders.filter((r) => r.status === 'scheduled' || r.status === 'snoozed').map((r) => r.id),
+    );
+    for (const id of Object.keys(entries)) {
+      if (!activeIds.has(id)) delete entries[id];
+    }
+    return entries;
+  }
+
+  private writeReminderState(
+    reminders: Record<
+      string,
+      {
+        itemId?: string;
+        ownerToken?: string;
+        leaseToken?: string;
+        leaseUntil?: string;
+        nextRetryAt?: string;
+        lastError?: string;
+        permanentFailure?: boolean;
+        updatedAt?: string;
+      }
+    >,
+  ) {
+    this.settings.set(REMINDER_DISPATCH_STATE_KEY, { reminders });
+  }
+
   async scheduleReminder(itemId: string, triggerAt: Date, status: ReminderStatus = 'scheduled') {
     await this.cancelReminders(itemId);
     const r: Reminder = { id: randomUUID(), item_id: itemId, trigger_at: triggerAt, status, attempts: 0, last_sent_at: null, created_at: this.tick() };
@@ -441,14 +509,210 @@ export class FakeStore implements Store {
   async cancelReminders(itemId: string) {
     for (const r of this.reminders) if (r.item_id === itemId && (r.status === 'scheduled' || r.status === 'snoozed')) r.status = 'cancelled';
   }
-  async listDueReminders(now: Date): Promise<DueReminder[]> {
+  async listDueReminders(now: Date, options: ListDueRemindersOptions = {}): Promise<DueReminder[]> {
+    const state = this.readReminderState();
+    const nowMs = now.getTime();
+    const limit =
+      options.limit === undefined || !Number.isFinite(options.limit)
+        ? 500
+        : Math.min(500, Math.max(1, Math.trunc(options.limit)));
+    const after = options.after;
+    const cmpOrder = (a: Reminder, b: Reminder): number => {
+      const t = a.trigger_at.getTime() - b.trigger_at.getTime();
+      if (t !== 0) return t;
+      const c = a.created_at.getTime() - b.created_at.getTime();
+      if (c !== 0) return c;
+      const aId = a.id.toLowerCase();
+      const bId = b.id.toLowerCase();
+      return aId < bId ? -1 : aId > bId ? 1 : 0;
+    };
+    const isAfterCursor = (r: Reminder, cur: DueReminderCursor): boolean => {
+      const t = r.trigger_at.getTime() - cur.triggerAt.getTime();
+      if (t !== 0) return t > 0;
+      const c = r.created_at.getTime() - cur.createdAt.getTime();
+      if (c !== 0) return c > 0;
+      return r.id.toLowerCase() > cur.id.toLowerCase();
+    };
     return this.reminders
-      .filter((r) => (r.status === 'scheduled' || r.status === 'snoozed') && r.trigger_at <= now)
-      .map((r) => ({ reminder: r, item: this.items.get(r.item_id)! }))
-      .filter((d) => d.item && (d.item.status === 'open' || d.item.status === 'needs_review'));
+      .filter((r) => {
+        if (r.status !== 'scheduled' && r.status !== 'snoozed') return false;
+        if (r.trigger_at.getTime() > nowMs) return false;
+        if (r.attempts >= MAX_REMINDER_ATTEMPTS) return false;
+        const entry = state[r.id];
+        if (entry?.permanentFailure) return false;
+        if (entry?.nextRetryAt && Date.parse(entry.nextRetryAt) > nowMs) return false;
+        if (entry?.leaseUntil && Date.parse(entry.leaseUntil) > nowMs) return false;
+        if (after && !isAfterCursor(r, after)) return false;
+        return true;
+      })
+      .sort(cmpOrder)
+      .map((r) => ({ reminder: { ...r }, item: this.items.get(r.item_id)! }))
+      .filter((d) => d.item && (d.item.status === 'open' || d.item.status === 'needs_review'))
+      .slice(0, limit)
+      .map((d) => ({ reminder: d.reminder, item: { ...d.item } }));
   }
-  async markRemindersSent(ids: string[], at: Date) {
-    for (const r of this.reminders) if (ids.includes(r.id)) Object.assign(r, { status: 'sent', attempts: r.attempts + 1, last_sent_at: at });
+  async claimReminders(
+    ids: string[],
+    leaseToken: string,
+    now: Date,
+    leaseMs: number,
+    options: ClaimRemindersOptions = {},
+  ): Promise<DueReminder[]> {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0 || !leaseToken || leaseMs <= 0) return [];
+    const renewOnly = Boolean(options.renewOnly);
+    const state = this.readReminderState();
+    const nowMs = now.getTime();
+    const leaseUntilIso = new Date(nowMs + leaseMs).toISOString();
+
+    const itemsLeasedByOthers = new Set<string>();
+    for (const entry of Object.values(state)) {
+      if (
+        entry.itemId &&
+        entry.leaseToken &&
+        entry.leaseToken !== leaseToken &&
+        entry.leaseUntil &&
+        Date.parse(entry.leaseUntil) > nowMs
+      ) {
+        itemsLeasedByOthers.add(entry.itemId);
+      }
+    }
+
+    const byId = new Map(this.reminders.map((r) => [r.id, r]));
+    const claimed: DueReminder[] = [];
+    for (const id of uniqueIds) {
+      const r = byId.get(id);
+      if (!r || (r.status !== 'scheduled' && r.status !== 'snoozed')) continue;
+      if (r.trigger_at.getTime() > nowMs || r.attempts >= MAX_REMINDER_ATTEMPTS) continue;
+      const item = this.items.get(r.item_id);
+      if (!item || (item.status !== 'open' && item.status !== 'needs_review')) continue;
+      const entry = state[id];
+      if (entry?.permanentFailure) continue;
+      if (entry?.nextRetryAt && Date.parse(entry.nextRetryAt) > nowMs) continue;
+      if (renewOnly) {
+        if (!entry || entry.leaseToken !== leaseToken || !entry.leaseUntil || Date.parse(entry.leaseUntil) <= nowMs) {
+          continue;
+        }
+      } else if (entry?.leaseUntil && Date.parse(entry.leaseUntil) > nowMs && entry.leaseToken !== leaseToken) {
+        continue;
+      }
+      if (itemsLeasedByOthers.has(item.id)) continue;
+
+      state[id] = {
+        ...entry,
+        itemId: item.id,
+        ownerToken: leaseToken,
+        leaseToken,
+        leaseUntil: leaseUntilIso,
+        updatedAt: now.toISOString(),
+      };
+      claimed.push({ reminder: { ...r }, item: { ...item } });
+    }
+    this.writeReminderState(state);
+    return claimed;
+  }
+  async markRemindersSent(ids: string[], at: Date, leaseToken?: string) {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return;
+    if (leaseToken !== undefined && !leaseToken) return;
+    const state = this.readReminderState();
+    const atMs = at.getTime();
+    const eligibleSet = new Set(
+      uniqueIds.filter((id) => {
+        const entry = state[id];
+        if (leaseToken !== undefined) {
+          return entry?.leaseToken === leaseToken;
+        }
+        if (entry?.leaseToken && entry.leaseUntil && Date.parse(entry.leaseUntil) > atMs) {
+          return false;
+        }
+        return true;
+      }),
+    );
+    if (eligibleSet.size === 0) return;
+
+    for (const r of this.reminders) {
+      if (!eligibleSet.has(r.id)) continue;
+      if ((r.status === 'scheduled' || r.status === 'snoozed') && r.trigger_at.getTime() <= atMs) {
+        Object.assign(r, { status: 'sent', attempts: r.attempts + 1, last_sent_at: at });
+      }
+      delete state[r.id];
+    }
+    for (const id of eligibleSet) {
+      delete state[id];
+    }
+    this.writeReminderState(state);
+  }
+  async failReminders(ids: string[], failure: ReminderFailure) {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return;
+    if (failure.leaseToken !== undefined && !failure.leaseToken) return;
+    const state = this.readReminderState();
+    const atMs = failure.at.getTime();
+    const eligibleSet = new Set(
+      uniqueIds.filter((id) => {
+        const entry = state[id];
+        if (failure.leaseToken !== undefined) {
+          return Boolean(
+            entry &&
+              entry.leaseToken === failure.leaseToken &&
+              entry.leaseUntil &&
+              Date.parse(entry.leaseUntil) > atMs,
+          );
+        }
+        if (entry?.leaseToken && entry.leaseUntil && Date.parse(entry.leaseUntil) > atMs) {
+          return false;
+        }
+        return true;
+      }),
+    );
+    if (eligibleSet.size === 0) return;
+
+    for (const r of this.reminders) {
+      if (!eligibleSet.has(r.id)) continue;
+      if ((r.status !== 'scheduled' && r.status !== 'snoozed') || r.trigger_at.getTime() > atMs) {
+        delete state[r.id];
+        continue;
+      }
+      r.attempts += 1;
+      const exhausted = Boolean(failure.permanent) || r.attempts >= MAX_REMINDER_ATTEMPTS;
+      const prevOwner = failure.leaseToken ?? state[r.id]?.ownerToken;
+      state[r.id] = {
+        itemId: r.item_id,
+        ...(prevOwner ? { ownerToken: prevOwner } : {}),
+        lastError: failure.error.slice(0, 300),
+        updatedAt: failure.at.toISOString(),
+        ...(exhausted
+          ? { permanentFailure: true }
+          : failure.nextRetryAt
+            ? { nextRetryAt: failure.nextRetryAt.toISOString() }
+            : {}),
+      };
+    }
+    this.writeReminderState(state);
+  }
+  async releaseReminders(ids: string[], leaseToken: string, now: Date = new Date(), deferUntil?: Date) {
+    const targetSet = new Set(ids);
+    if (targetSet.size === 0 || !leaseToken) return;
+    const nowMs = now.getTime();
+    const state = this.readReminderState();
+    for (const id of targetSet) {
+      const entry = state[id];
+      if (!entry || entry.leaseToken !== leaseToken) continue;
+      const leaseStillValid = Boolean(entry.leaseUntil && Date.parse(entry.leaseUntil) > nowMs);
+      const next = { ...entry, ownerToken: entry.ownerToken ?? leaseToken };
+      delete next.leaseToken;
+      delete next.leaseUntil;
+      if (deferUntil && leaseStillValid) {
+        const deferIso = deferUntil.toISOString();
+        if (!next.nextRetryAt || Date.parse(next.nextRetryAt) < deferUntil.getTime()) {
+          next.nextRetryAt = deferIso;
+        }
+      }
+      next.updatedAt = now.toISOString();
+      state[id] = next;
+    }
+    this.writeReminderState(state);
   }
   async completeReminders(itemId: string) {
     for (const r of this.reminders) if (r.item_id === itemId && r.status !== 'cancelled' && r.status !== 'done') r.status = 'done';

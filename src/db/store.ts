@@ -2,6 +2,7 @@ import type {
   Attachment,
   CaptureStatus,
   ChunkSearchHit,
+  ClaimRemindersOptions,
   Correction,
   DashboardStats,
   DueReminder,
@@ -14,6 +15,7 @@ import type {
   ItemListFilter,
   ItemPatch,
   LinkRelation,
+  ListDueRemindersOptions,
   NewAttachment,
   NewCapture,
   NewCorrection,
@@ -25,13 +27,15 @@ import type {
   ProjectPatch,
   RawCapture,
   Reminder,
+  ReminderFailure,
   ReminderStatus,
   Scope,
   SearchHit,
   SemanticPair,
   Store,
 } from '../domain.js';
-import { toVectorLiteral, withTransaction, type Pool } from './pool.js';
+import { MAX_REMINDER_ATTEMPTS, REMINDER_DISPATCH_STATE_KEY } from '../domain.js';
+import { toVectorLiteral, withTransaction, type Pool, type PoolClient } from './pool.js';
 
 const ITEM_COLUMNS = `id, capture_id, scope, kind, status, title, summary, body_md, project_id, tags, people,
   priority, due_at, remind_at, confidence, telegram_chat_id, telegram_receipt_msg_id, created_at, updated_at`;
@@ -421,38 +425,38 @@ export class PgStore implements Store {
   }
 
   // ---------------------------------------------------------------- Búsqueda
-  async fullTextSearch(query: string, limit: number): Promise<SearchHit[]> {
+  async fullTextSearch(query: string, limit: number, scope?: Scope): Promise<SearchHit[]> {
     const { rows } = await this.pool.query<{ id: string; score: number }>(
       `SELECT id, ts_rank_cd(search_tsv, q) AS score
          FROM items, websearch_to_tsquery('spanish', $1) q
-        WHERE status <> 'archived' AND search_tsv @@ q
+        WHERE status <> 'archived' AND ($3::text IS NULL OR scope::text = $3) AND search_tsv @@ q
         ORDER BY score DESC, created_at DESC
         LIMIT $2`,
-      [query, limit],
+      [query, limit, scope ?? null],
     );
     return rows.map((r) => ({ id: r.id, score: Number(r.score) }));
   }
 
-  async vectorSearch(embedding: number[], limit: number): Promise<SearchHit[]> {
+  async vectorSearch(embedding: number[], limit: number, scope?: Scope): Promise<SearchHit[]> {
     const { rows } = await this.pool.query<{ id: string; score: number }>(
       `SELECT id, 1 - (embedding <=> $1::vector) AS score
          FROM items
-        WHERE status <> 'archived' AND embedding IS NOT NULL
+        WHERE status <> 'archived' AND ($3::text IS NULL OR scope::text = $3) AND embedding IS NOT NULL
         ORDER BY embedding <=> $1::vector
         LIMIT $2`,
-      [toVectorLiteral(embedding), limit],
+      [toVectorLiteral(embedding), limit, scope ?? null],
     );
     return rows.map((r) => ({ id: r.id, score: Number(r.score) }));
   }
 
-  async fallbackSearch(query: string, limit: number): Promise<SearchHit[]> {
+  async fallbackSearch(query: string, limit: number, scope?: Scope): Promise<SearchHit[]> {
     const { rows } = await this.pool.query<{ id: string }>(
       `SELECT id FROM items
-        WHERE status <> 'archived'
+        WHERE status <> 'archived' AND ($3::text IS NULL OR scope::text = $3)
           AND (title ILIKE '%' || $1 || '%' OR summary ILIKE '%' || $1 || '%' OR body_md ILIKE '%' || $1 || '%'
                OR $1 = ANY(tags))
         ORDER BY created_at DESC LIMIT $2`,
-      [query, limit],
+      [query, limit, scope ?? null],
     );
     return rows.map((r, i) => ({ id: r.id, score: 1 / (i + 1) }));
   }
@@ -478,41 +482,41 @@ export class PgStore implements Store {
     });
   }
 
-  async fullTextSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]> {
+  async fullTextSearchChunks(query: string, limit: number, scope?: Scope): Promise<ChunkSearchHit[]> {
     const { rows } = await this.pool.query<{ chunk_id: string; item_id: string; score: number }>(
       `SELECT c.id AS chunk_id, c.item_id, ts_rank_cd(c.search_tsv, q) AS score
          FROM item_chunks c
          JOIN items i ON i.id = c.item_id, websearch_to_tsquery('spanish', $1) q
-        WHERE i.status <> 'archived' AND c.search_tsv @@ q
+        WHERE i.status <> 'archived' AND ($3::text IS NULL OR i.scope::text = $3) AND c.search_tsv @@ q
         ORDER BY score DESC, c.chunk_index ASC
         LIMIT $2`,
-      [query, limit],
+      [query, limit, scope ?? null],
     );
     return rows.map((r) => ({ chunk_id: r.chunk_id, item_id: r.item_id, score: Number(r.score) }));
   }
 
-  async vectorSearchChunks(embedding: number[], limit: number): Promise<ChunkSearchHit[]> {
+  async vectorSearchChunks(embedding: number[], limit: number, scope?: Scope): Promise<ChunkSearchHit[]> {
     const { rows } = await this.pool.query<{ chunk_id: string; item_id: string; score: number }>(
       `SELECT c.id AS chunk_id, c.item_id, 1 - (c.embedding <=> $1::vector) AS score
          FROM item_chunks c
          JOIN items i ON i.id = c.item_id
-        WHERE i.status <> 'archived' AND c.embedding IS NOT NULL
+        WHERE i.status <> 'archived' AND ($3::text IS NULL OR i.scope::text = $3) AND c.embedding IS NOT NULL
         ORDER BY c.embedding <=> $1::vector
         LIMIT $2`,
-      [toVectorLiteral(embedding), limit],
+      [toVectorLiteral(embedding), limit, scope ?? null],
     );
     return rows.map((r) => ({ chunk_id: r.chunk_id, item_id: r.item_id, score: Number(r.score) }));
   }
 
-  async fallbackSearchChunks(query: string, limit: number): Promise<ChunkSearchHit[]> {
+  async fallbackSearchChunks(query: string, limit: number, scope?: Scope): Promise<ChunkSearchHit[]> {
     const { rows } = await this.pool.query<{ chunk_id: string; item_id: string }>(
       `SELECT c.id AS chunk_id, c.item_id
          FROM item_chunks c
          JOIN items i ON i.id = c.item_id
-        WHERE i.status <> 'archived' AND c.content ILIKE '%' || $1 || '%'
+        WHERE i.status <> 'archived' AND ($3::text IS NULL OR i.scope::text = $3) AND c.content ILIKE '%' || $1 || '%'
         ORDER BY i.created_at DESC, c.chunk_index ASC
         LIMIT $2`,
-      [query, limit],
+      [query, limit, scope ?? null],
     );
     return rows.map((r, idx) => ({ chunk_id: r.chunk_id, item_id: r.item_id, score: 1 / (idx + 1) }));
   }
@@ -617,6 +621,7 @@ export class PgStore implements Store {
   // ---------------------------------------------------------------- Recordatorios
   async scheduleReminder(itemId: string, triggerAt: Date, status: ReminderStatus = 'scheduled'): Promise<Reminder> {
     return withTransaction(this.pool, async (client) => {
+      await client.query('SELECT id FROM items WHERE id = $1 FOR UPDATE', [itemId]);
       await client.query(
         `UPDATE reminders SET status = 'cancelled' WHERE item_id = $1 AND status IN ('scheduled', 'snoozed')`,
         [itemId],
@@ -625,7 +630,7 @@ export class PgStore implements Store {
         'INSERT INTO reminders (item_id, trigger_at, status) VALUES ($1, $2, $3) RETURNING *',
         [itemId, triggerAt, status],
       );
-      return rows[0]!;
+      return reviveReminder(rows[0]!);
     });
   }
 
@@ -636,29 +641,253 @@ export class PgStore implements Store {
     );
   }
 
-  async listDueReminders(now: Date): Promise<DueReminder[]> {
+  async listDueReminders(now: Date, options: ListDueRemindersOptions = {}): Promise<DueReminder[]> {
+    const limit = clampLimit(options.limit, 500, 500);
+    const after = options.after;
+    if (after && !UUID_RE.test(after.id)) return [];
     const { rows } = await this.pool.query<Reminder & { item: Item }>(
       `SELECT r.*, row_to_json(i_cols) AS item
          FROM reminders r
          JOIN LATERAL (
            SELECT ${ITEM_COLUMNS} FROM items i WHERE i.id = r.item_id
          ) i_cols ON true
+         LEFT JOIN settings s ON s.key = $3
         WHERE r.status IN ('scheduled', 'snoozed')
           AND r.trigger_at <= $1
+          AND r.attempts < $2
           AND i_cols.status IN ${ACTIVE_STATUSES}
-        ORDER BY r.trigger_at ASC
-        LIMIT 50`,
-      [now],
+          AND COALESCE(NULLIF(s.value->'reminders'->(r.id::text)->>'permanentFailure', '')::boolean, false) = false
+          AND (
+            NULLIF(s.value->'reminders'->(r.id::text)->>'nextRetryAt', '') IS NULL
+            OR NULLIF(s.value->'reminders'->(r.id::text)->>'nextRetryAt', '')::timestamptz <= $1
+          )
+          AND (
+            NULLIF(s.value->'reminders'->(r.id::text)->>'leaseUntil', '') IS NULL
+            OR NULLIF(s.value->'reminders'->(r.id::text)->>'leaseUntil', '')::timestamptz <= $1
+          )
+          AND (
+            $4::timestamptz IS NULL
+            OR (date_trunc('milliseconds', r.trigger_at), date_trunc('milliseconds', r.created_at), r.id)
+             > (date_trunc('milliseconds', $4::timestamptz), date_trunc('milliseconds', $5::timestamptz), $6::uuid)
+          )
+        ORDER BY date_trunc('milliseconds', r.trigger_at) ASC, date_trunc('milliseconds', r.created_at) ASC, r.id ASC
+        LIMIT ${limit}`,
+      [
+        now,
+        MAX_REMINDER_ATTEMPTS,
+        REMINDER_DISPATCH_STATE_KEY,
+        after?.triggerAt ?? null,
+        after?.createdAt ?? null,
+        after?.id ?? null,
+      ],
     );
-    return rows.map(({ item, ...reminder }) => ({ reminder: reminder as Reminder, item: reviveItem(item) }));
+    return rows.map(({ item, ...reminder }) => ({ reminder: reviveReminder(reminder as Reminder), item: reviveItem(item) }));
   }
 
-  async markRemindersSent(ids: string[], at: Date): Promise<void> {
-    if (ids.length === 0) return;
-    await this.pool.query(
-      `UPDATE reminders SET status = 'sent', attempts = attempts + 1, last_sent_at = $2 WHERE id = ANY($1::uuid[])`,
-      [ids, at],
-    );
+  async claimReminders(
+    ids: string[],
+    leaseToken: string,
+    now: Date,
+    leaseMs: number,
+    options: ClaimRemindersOptions = {},
+  ): Promise<DueReminder[]> {
+    const uniqueIds = uniqueValidUuids(ids);
+    if (uniqueIds.length === 0 || !leaseToken || leaseMs <= 0) return [];
+    const renewOnly = Boolean(options.renewOnly);
+    const nowMs = now.getTime();
+    const leaseUntilIso = new Date(nowMs + leaseMs).toISOString();
+    return withReminderDispatchLock(this.pool, now, async (client, state) => {
+      const { rows } = await client.query<Reminder & { item: Item }>(
+        `SELECT r.*, row_to_json(i_cols) AS item
+           FROM reminders r
+           JOIN LATERAL (
+             SELECT ${ITEM_COLUMNS} FROM items i WHERE i.id = r.item_id
+           ) i_cols ON true
+          WHERE r.id = ANY($1::uuid[])
+            AND r.status IN ('scheduled', 'snoozed')
+            AND r.trigger_at <= $2
+            AND r.attempts < $3
+            AND i_cols.status IN ${ACTIVE_STATUSES}`,
+        [uniqueIds, now, MAX_REMINDER_ATTEMPTS],
+      );
+      const byId = new Map(
+        rows.map(({ item, ...reminder }) => [
+          String(reminder.id),
+          { reminder: reviveReminder(reminder as Reminder), item: reviveItem(item) },
+        ]),
+      );
+
+      const itemsLeasedByOthers = new Set<string>();
+      for (const entry of Object.values(state.reminders)) {
+        if (
+          entry.itemId &&
+          entry.leaseToken &&
+          entry.leaseToken !== leaseToken &&
+          entry.leaseUntil &&
+          Date.parse(entry.leaseUntil) > nowMs
+        ) {
+          itemsLeasedByOthers.add(entry.itemId);
+        }
+      }
+
+      const claimed: DueReminder[] = [];
+      let dirty = false;
+      for (const id of uniqueIds) {
+        const due = byId.get(id);
+        if (!due) continue;
+        const entry = state.reminders[id];
+        if (entry?.permanentFailure) continue;
+        if (entry?.nextRetryAt && Date.parse(entry.nextRetryAt) > nowMs) continue;
+        if (renewOnly) {
+          if (!entry || entry.leaseToken !== leaseToken || !entry.leaseUntil || Date.parse(entry.leaseUntil) <= nowMs) {
+            continue;
+          }
+        } else if (entry?.leaseUntil && Date.parse(entry.leaseUntil) > nowMs && entry.leaseToken !== leaseToken) {
+          continue;
+        }
+        if (itemsLeasedByOthers.has(due.item.id)) continue;
+
+        state.reminders[id] = {
+          ...entry,
+          itemId: due.item.id,
+          ownerToken: leaseToken,
+          leaseToken,
+          leaseUntil: leaseUntilIso,
+          updatedAt: now.toISOString(),
+        };
+        dirty = true;
+        claimed.push(due);
+      }
+      return { result: claimed, dirty };
+    });
+  }
+
+  async markRemindersSent(ids: string[], at: Date, leaseToken?: string): Promise<void> {
+    const uniqueIds = uniqueValidUuids(ids);
+    if (uniqueIds.length === 0) return;
+    if (leaseToken !== undefined && !leaseToken) return;
+    const atMs = at.getTime();
+    await withReminderDispatchLock(this.pool, at, async (client, state) => {
+      const eligibleIds = uniqueIds.filter((id) => {
+        const entry = state.reminders[id];
+        if (leaseToken !== undefined) {
+          return entry?.leaseToken === leaseToken;
+        }
+        if (entry?.leaseToken && entry.leaseUntil && Date.parse(entry.leaseUntil) > atMs) {
+          return false;
+        }
+        return true;
+      });
+      if (eligibleIds.length === 0) return { result: undefined, dirty: false };
+
+      await client.query(
+        `UPDATE reminders
+            SET status = 'sent', attempts = attempts + 1, last_sent_at = $2
+          WHERE id = ANY($1::uuid[])
+            AND status IN ('scheduled', 'snoozed')
+            AND trigger_at <= $2`,
+        [eligibleIds, at],
+      );
+      let dirty = false;
+      for (const id of eligibleIds) {
+        if (id in state.reminders) {
+          delete state.reminders[id];
+          dirty = true;
+        }
+      }
+      return { result: undefined, dirty };
+    });
+  }
+
+  async failReminders(ids: string[], failure: ReminderFailure): Promise<void> {
+    const uniqueIds = uniqueValidUuids(ids);
+    if (uniqueIds.length === 0) return;
+    if (failure.leaseToken !== undefined && !failure.leaseToken) return;
+    const atMs = failure.at.getTime();
+    await withReminderDispatchLock(this.pool, failure.at, async (client, state) => {
+      const eligibleIds = uniqueIds.filter((id) => {
+        const entry = state.reminders[id];
+        if (failure.leaseToken !== undefined) {
+          return Boolean(
+            entry &&
+              entry.leaseToken === failure.leaseToken &&
+              entry.leaseUntil &&
+              Date.parse(entry.leaseUntil) > atMs,
+          );
+        }
+        if (entry?.leaseToken && entry.leaseUntil && Date.parse(entry.leaseUntil) > atMs) {
+          return false;
+        }
+        return true;
+      });
+      if (eligibleIds.length === 0) return { result: undefined, dirty: false };
+
+      const { rows } = await client.query<{ id: string; item_id: string; attempts: number }>(
+        `UPDATE reminders
+            SET attempts = attempts + 1
+          WHERE id = ANY($1::uuid[])
+            AND status IN ('scheduled', 'snoozed')
+            AND trigger_at <= $2
+          RETURNING id::text AS id, item_id::text AS item_id, attempts`,
+        [eligibleIds, failure.at],
+      );
+      let dirty = false;
+      for (const row of rows) {
+        const exhausted = Boolean(failure.permanent) || Number(row.attempts) >= MAX_REMINDER_ATTEMPTS;
+        const prevOwner = failure.leaseToken ?? state.reminders[row.id]?.ownerToken;
+        const nextEntry: ReminderDispatchEntry = {
+          itemId: row.item_id,
+          ...(prevOwner ? { ownerToken: prevOwner } : {}),
+          lastError: failure.error.slice(0, 300),
+          updatedAt: failure.at.toISOString(),
+        };
+        if (exhausted) {
+          nextEntry.permanentFailure = true;
+        } else if (failure.nextRetryAt) {
+          nextEntry.nextRetryAt = failure.nextRetryAt.toISOString();
+        }
+        state.reminders[row.id] = nextEntry;
+        dirty = true;
+      }
+      const activeUpdated = new Set(rows.map((r) => r.id));
+      for (const id of eligibleIds) {
+        if (!activeUpdated.has(id) && id in state.reminders) {
+          delete state.reminders[id];
+          dirty = true;
+        }
+      }
+      return { result: undefined, dirty };
+    });
+  }
+
+  async releaseReminders(ids: string[], leaseToken: string, now: Date = new Date(), deferUntil?: Date): Promise<void> {
+    const uniqueIds = uniqueValidUuids(ids);
+    if (uniqueIds.length === 0 || !leaseToken) return;
+    const nowMs = now.getTime();
+    await withReminderDispatchLock(this.pool, now, async (_client, state) => {
+      let dirty = false;
+      for (const id of uniqueIds) {
+        const entry = state.reminders[id];
+        if (!entry || entry.leaseToken !== leaseToken) continue;
+        const leaseStillValid = Boolean(entry.leaseUntil && Date.parse(entry.leaseUntil) > nowMs);
+        const next: ReminderDispatchEntry = {
+          ...entry,
+          ownerToken: entry.ownerToken ?? leaseToken,
+        };
+        delete next.leaseToken;
+        delete next.leaseUntil;
+        if (deferUntil && leaseStillValid) {
+          const deferIso = deferUntil.toISOString();
+          if (!next.nextRetryAt || Date.parse(next.nextRetryAt) < deferUntil.getTime()) {
+            next.nextRetryAt = deferIso;
+          }
+        }
+        next.updatedAt = now.toISOString();
+        state.reminders[id] = next;
+        dirty = true;
+      }
+      return { result: undefined, dirty };
+    });
   }
 
   async completeReminders(itemId: string): Promise<void> {
@@ -765,6 +994,13 @@ function buildItemWhere(filter: ItemListFilter, qualified = false) {
   if (filter.updatedSince) where.push(`${col('updated_at')} >= ${param(filter.updatedSince)}::timestamptz`);
   if (filter.updatedBefore) where.push(`${col('updated_at')} < ${param(filter.updatedBefore)}::timestamptz`);
   if (filter.createdSince) where.push(`${col('created_at')} >= ${param(filter.createdSince)}::timestamptz`);
+  if (filter.period) {
+    const { field, from, before, missing } = filter.period;
+    const column = field === 'due_at' ? `COALESCE(${col('due_at')}, ${col('remind_at')})` : col(field === 'updated_at' ? 'updated_at' : 'created_at');
+    if (missing) where.push(column + ' IS NULL');
+    if (from) where.push(column + ' >= ' + param(from));
+    if (before) where.push(column + ' < ' + param(before));
+  }
   const q = filter.q?.trim();
   if (q) {
     const pattern = param(`%${escapeLike(q)}%`);
@@ -802,4 +1038,99 @@ function reviveItem(raw: Item): Item {
     telegram_chat_id: raw.telegram_chat_id == null ? null : Number(raw.telegram_chat_id),
     telegram_receipt_msg_id: raw.telegram_receipt_msg_id == null ? null : Number(raw.telegram_receipt_msg_id),
   };
+}
+
+function reviveReminder(raw: Reminder): Reminder {
+  return {
+    ...raw,
+    trigger_at: raw.trigger_at instanceof Date ? raw.trigger_at : new Date(raw.trigger_at as unknown as string),
+    last_sent_at:
+      raw.last_sent_at == null
+        ? null
+        : raw.last_sent_at instanceof Date
+          ? raw.last_sent_at
+          : new Date(raw.last_sent_at as unknown as string),
+    created_at: raw.created_at instanceof Date ? raw.created_at : new Date(raw.created_at as unknown as string),
+    attempts: Number(raw.attempts ?? 0),
+  };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function uniqueValidUuids(ids: readonly string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!UUID_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+type ReminderDispatchEntry = {
+  itemId?: string;
+  ownerToken?: string;
+  leaseToken?: string;
+  leaseUntil?: string;
+  nextRetryAt?: string;
+  lastError?: string;
+  permanentFailure?: boolean;
+  updatedAt?: string;
+};
+
+type ReminderDispatchState = {
+  reminders: Record<string, ReminderDispatchEntry>;
+};
+
+async function withReminderDispatchLock<T>(
+  pool: Pool,
+  now: Date,
+  fn: (client: PoolClient, state: ReminderDispatchState) => Promise<{ result: T; dirty: boolean }>,
+): Promise<T> {
+  return withTransaction(pool, async (client) => {
+    await client.query('SELECT pg_advisory_xact_lock(727275, 1)');
+    const { rows } = await client.query<{ value: ReminderDispatchState }>('SELECT value FROM settings WHERE key = $1', [
+      REMINDER_DISPATCH_STATE_KEY,
+    ]);
+    const raw = rows[0]?.value;
+    const reminders: Record<string, ReminderDispatchEntry> =
+      raw && typeof raw === 'object' && raw.reminders && typeof raw.reminders === 'object' ? { ...raw.reminders } : {};
+    const state: ReminderDispatchState = { reminders };
+
+    let pruned = false;
+    const trackedIds = Object.keys(state.reminders);
+    const validTrackedIds: string[] = [];
+    for (const id of trackedIds) {
+      if (!UUID_RE.test(id)) {
+        delete state.reminders[id];
+        pruned = true;
+      } else {
+        validTrackedIds.push(id);
+      }
+    }
+    if (validTrackedIds.length > 0) {
+      const active = await client.query<{ id: string }>(
+        `SELECT id::text AS id FROM reminders WHERE id = ANY($1::uuid[]) AND status IN ('scheduled', 'snoozed')`,
+        [validTrackedIds],
+      );
+      const activeSet = new Set(active.rows.map((r) => r.id));
+      for (const id of validTrackedIds) {
+        if (!activeSet.has(id)) {
+          delete state.reminders[id];
+          pruned = true;
+        }
+      }
+    }
+
+    const { result, dirty } = await fn(client, state);
+    if (dirty || pruned) {
+      await client.query(
+        `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2::jsonb, $3)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [REMINDER_DISPATCH_STATE_KEY, JSON.stringify(state), now],
+      );
+    }
+    return result;
+  });
 }

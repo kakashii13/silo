@@ -1,3 +1,4 @@
+import { mountPublicPages } from './public-pages.js';
 import { serve } from '@hono/node-server';
 import { webhookCallback, type Bot } from 'grammy';
 import { Hono } from 'hono';
@@ -43,6 +44,7 @@ export function buildApp(checks: HealthChecks, opts: BuildAppOptions): Hono {
 
   if (opts.web && opts.web.auth.mode !== 'off') {
     app.use('*', securityHeaders);
+    mountPublicPages(app);
     app.route('/api', createApiApp(opts.web));
     mountWebRoutes(app, opts.web);
   } else {

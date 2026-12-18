@@ -1,3 +1,4 @@
+import { useDates } from '../components/Dates';
 // Hub por proyecto (#proyecto/:slug): encabezado editorial con conteos y edición inline, y pestañas
 // Tareas · Notas y Docs · Todos · Mapa (cargado de forma diferida y fijo en el proyecto).
 import { Archive, BookOpen, FolderX, ListChecks, Pencil, Plus, RotateCcw, Rows3 } from 'lucide-react';
@@ -166,11 +167,13 @@ function Selectable({ selection, visibleIds, children }: { selection: Selection;
 
 function TasksTab({ project, onCreate }: { project: Project; onCreate: () => void }) {
   const [done, setDone] = useState(false);
-  const paged = usePagedItems({ view: 'tareas', projectId: project.id, status: done ? 'done' : '' }, 50);
+  const dates = useDates('due_at');
+  const paged = usePagedItems({ ...dates.params, view: 'tareas', projectId: project.id, status: done ? 'done' : '' }, 50);
   const selection = useSelection();
   const visibleIds = paged.items?.map((i) => i.id) ?? [];
   return (
     <Selectable selection={selection} visibleIds={visibleIds}>
+      {dates.controls}
     <div className="flex flex-col gap-3">
       <TabBar
         selection={selection}
@@ -211,13 +214,15 @@ function NotesTab({ project, onCreate }: { project: Project; onCreate: () => voi
   const [kind, setKind] = useState<'' | 'note' | 'doc' | 'idea'>('');
   const [tag, setTag] = useState('');
   const kinds = kind || 'note,doc,idea';
-  const paged = usePagedItems({ view: 'biblioteca', projectId: project.id, kinds, tag }, 30);
+  const dates = useDates('created_at');
+  const paged = usePagedItems({ ...dates.params, view: 'biblioteca', projectId: project.id, kinds, tag }, 30);
   const facets = useAsync(() => api<Facets>(`/facets${qs({ kinds, projectId: project.id })}`), [kinds, project.id, version]);
   const tags = facets.data?.tags ?? [];
   const selection = useSelection();
   const visibleIds = paged.items?.map((i) => i.id) ?? [];
   return (
     <Selectable selection={selection} visibleIds={visibleIds}>
+      {dates.controls}
     <div className="flex flex-col gap-3">
       <TabBar
         selection={selection}
@@ -265,11 +270,13 @@ function NotesTab({ project, onCreate }: { project: Project; onCreate: () => voi
 
 function AllTab({ project }: { project: Project }) {
   const [sort, setSort] = useState<'recent' | 'updated'>('recent');
-  const paged = usePagedItems({ view: 'recientes', projectId: project.id, sort }, 30);
+  const dates = useDates('created_at');
+  const paged = usePagedItems({ ...dates.params, view: 'recientes', projectId: project.id, sort }, 30);
   const selection = useSelection();
   const visibleIds = paged.items?.map((i) => i.id) ?? [];
   return (
     <Selectable selection={selection} visibleIds={visibleIds}>
+      {dates.controls}
     <div className="flex flex-col gap-3">
       <TabBar selection={selection} visibleIds={visibleIds}>
         <Segmented<'recent' | 'updated'>

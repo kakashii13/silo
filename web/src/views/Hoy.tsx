@@ -1,3 +1,4 @@
+import { Station } from '../components/Station';
 // Vista Hoy: KPIs, banner de revisión, vencidos y de hoy agrupados por ámbito.
 import { ArrowRight, CheckCircle2, CircleDot, Inbox, Sun } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -38,6 +39,7 @@ export function Hoy() {
 
   return (
     <div className="flex flex-col gap-7">
+      <Station key={scopeParam} />
       <div className="grid grid-cols-3 gap-2.5">
         <Kpi icon={CircleDot} value={data.stats.openTasks} label="Abiertas" tone="text-accent" />
         <Kpi icon={CheckCircle2} value={data.stats.doneToday} label="Hechas hoy" tone="text-ok" />

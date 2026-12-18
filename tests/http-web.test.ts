@@ -209,6 +209,10 @@ describe('Web App · modo token', () => {
     type Page = { items: Array<{ title: string }>; total: number; hasMore: boolean; nextOffset: number | null };
     const get = async (q: string) => (await (await app.request(`/api/items${q}`, authed())).json()) as Page;
 
+    expect((await get('?view=biblioteca&from=2026-11-01&through=2026-11-01')).items.map(i=>i.title)).toEqual(['Nota 2']);
+    expect((await get('?view=tareas&dateField=due_at&through=2026-12-15')).items.map(i=>i.title)).toEqual(['Recordatorio B']);
+    expect((await get('?view=tareas&missing=1')).total).toBe(0);
+    expect((await app.request('/api/items?from=2026-12-02&through=2026-12-01', authed())).status).toBe(400);
     const p1 = await get('?view=biblioteca&limit=3');
     expect(p1.total).toBe(8);
     expect(p1.items.map((i) => i.title)).toEqual(['Idea por revisar', 'Nota 7', 'Nota 6']);
@@ -649,6 +653,22 @@ describe('Web App · modo token', () => {
     expect(ai.embedManyCalls).toHaveLength(1);
   });
 
+  it('filtra las notas por ámbito antes de responder y antes de enviar contexto a IA', async () => {
+    const { app, store, ai } = setup({ mode: 'token', token: TOKEN });
+    const a = await store.insertItem({ scope: 'personal', kind: 'note', status: 'open', title: 'SoloPersonal' });
+    const b = await store.insertItem({ scope: 'work', kind: 'note', status: 'open', title: 'SoloTrabajo' });
+    store.ftsResults = [{ id: a.id, score: 1 }, { id: b.id, score: 0.5 }];
+    const search = vi.spyOn(store, 'fullTextSearch');
+    const res = await app.request('/api/search?q=notas&scope=work', authed());
+    expect(await res.json()).toMatchObject({items:[{id:b.id}]});
+    expect(search).toHaveBeenCalledWith('notas', expect.any(Number), 'work');
+    const answer = await app.request('/api/ask', authed(json('POST',{question:'notas sobre viajes',area:'personal'})));
+    expect(await answer.json()).toMatchObject({sources:[{id:a.id}]});
+    expect(ai.answerCalls[0]?.user).toContain('SoloPersonal');
+    expect(ai.answerCalls[0]?.user).not.toContain('SoloTrabajo');
+    expect((await app.request('/api/search?q=notas&scope=typo',authed())).status).toBe(400);
+  });
+
   it('preguntar (RAG) excluye ítems #privado con IA externa', async () => {
     const { app, store, ai } = setup({ mode: 'token', token: TOKEN });
     const cap = await store.createCapture({ source: 'web', external_message_ids: [], raw_text: 'clave', forwarded_meta: { overrides: { isPrivate: true } } }, []);
@@ -998,4 +1018,111 @@ describe('Web App · acciones en lote y revisión semanal', () => {
     const after = (await (await app.request('/api/review/weekly', authed())).json()) as Record<string, any>;
     expect(after.lastReviewedAt).toBe(NOW.toISOString());
   });
+});
+
+it('Google vincula la cuenta con PKCE y no expone el token al navegador', async () => {
+  vi.stubEnv('GOOGLE_CLIENT_ID','test');
+  vi.stubEnv('GOOGLE_CLIENT_SECRET','test');
+  vi.stubEnv('GOOGLE_VAULT_KEY',Buffer.alloc(32,7).toString('base64'));
+  vi.stubEnv('GOOGLE_REDIRECT_URI','https://silo.gnrx.ar/api/google/callback');
+  try {
+    const {app}=setup({mode:'token',token:TOKEN});
+    const response=await app.request('/api/google/connect',authed(json('POST',{scope:'work',services:['calendar']})));
+    const url=new URL((await response.json() as {url:string}).url);
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    const callback='/api/google/callback?code=abc&state='+url.searchParams.get('state');
+    expect((await app.request(callback,authed())).status).toBe(400);
+    const cookie=COOKIE+'; '+response.headers.get('set-cookie')!.split(';')[0];
+    vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(Response.json({access_token:'tmp',refresh_token:'hidden',scope:url.searchParams.get('scope')}))
+      .mockResolvedValueOnce(Response.json({email_verified:true,sub:'abc',email:'test@example.org'})));
+    expect((await app.request(callback,authed({},{cookie}))).status).toBe(302);
+    expect((await app.request(callback,authed({},{cookie}))).status).toBe(400);
+    expect(await (await app.request('/api/google/accounts',authed())).json()).toEqual({enabled:true,accounts:[{id:'abc',email:'test@example.org',scope:'work',services:['calendar'],calendarWrite:false,gmailWrite:false}]});
+    const denied=await app.request('/api/google/create',authed(json('POST',{id:'abc',action:'task',title:'Prueba',confirm:true})));
+    expect(denied.status).toBe(403);
+    const renew=await app.request('/api/google/renew',authed(json('POST',{id:'abc',write:false})));
+    const authorization=new URL((await renew.json() as {url:string}).url);
+    expect(authorization.searchParams.get('scope')).not.toContain('tasks.readonly');
+    expect(authorization.searchParams.get('scope')).not.toMatch(/gmail|drive/);
+    const missing=await app.request('/api/ask',authed(json('POST',{question:'Mails no leídos',area:'work'})));
+    expect((await missing.json() as {answer:string}).answer).toContain('sin permiso');
+  } finally {vi.unstubAllGlobals();vi.unstubAllEnvs()}
+});
+
+it('publica solo las tres páginas informativas con la web habilitada', async () => {
+  const { app } = setup({ mode: 'token', token: TOKEN });
+  const off = setup({ mode: 'off' }).app;
+  for (const url of ['/inicio', '/privacidad', '/terminos']) {
+    const response = await app.request(url);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('href="/privacidad"');
+    expect((await off.request(url)).status).toBe(404);
+  }
+  expect((await app.request('/api/items')).status).toBe(401);
+});
+
+describe('Permisos de Google por cuenta', () => {
+  beforeAll(() => {
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'test');
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'test');
+    vi.stubEnv('GOOGLE_VAULT_KEY', Buffer.alloc(32, 7).toString('base64'));
+    vi.stubEnv('GOOGLE_REDIRECT_URI', 'https://silo.gnrx.ar/api/google/callback');
+  });
+  afterAll(() => vi.unstubAllEnvs());
+
+  it('rechaza cruces entre dos cuentas laborales y entre ámbitos antes de llamar a Google', async () => {
+    const { app, store } = setup({ mode: 'token', token: TOKEN });
+    const { googleOwner, vault } = await import('../src/http/google.js');
+    const owner = googleOwner({ method:'token' });
+    await store.setSetting(owner, vault(Buffer.alloc(32,7),owner).seal(['a','b'].map(id => ({
+      id, email:id+'@example.org', scope:'work', services:['gmail'], gmailWrite:true, refresh:id,
+    }))));
+    const mock = vi.fn();
+    vi.stubGlobal('fetch',mock);
+    try {
+      for (const [id,scope] of [['a','personal'], ['b','work']]) {
+        const body = { id, scope, email:'a@example.org', action:'draft', title:'test', confirm:true };
+        expect((await app.request('/api/google/create',authed(json('POST',body)))).status).toBe(403);
+        const draft = {accountId:id, scope, account:body.email, messageId:'m', consent:true};
+        expect((await app.request('/api/prepare-draft',authed(json('POST',draft)))).status).toBe(404);
+      }
+      expect(mock).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it.each([[false,false,false], [true,false,false], [false,true,false], [true,true,false], [true,true,true]])(
+    'controla eventos %s y borradores %s con denegación parcial %s',
+    async (calendarWrite, gmailWrite, partial) => {
+      const { app } = setup({ mode: 'token', token: TOKEN });
+      const call = (path: string, data: object) => app.request('/api/google/' + path, authed(json('POST', data)));
+      const response = await call('connect', { scope: 'personal', services: ['gmail','calendar'], calendarWrite, gmailWrite });
+      const params = new URL((await response.json() as {url:string}).url).searchParams;
+      const scopes = params.get('scope')!.split(' ');
+      expect(scopes.some(s => s.endsWith('/calendar.events'))).toBe(calendarWrite);
+      expect(scopes.some(s => s.endsWith('/gmail.compose'))).toBe(gmailWrite);
+      expect(scopes.join(' ')).not.toMatch(/drive|tasks/);
+      const cookie = COOKIE + '; ' + response.headers.get('set-cookie')!.split(';')[0];
+      const mock = vi.fn().mockResolvedValueOnce(Response.json({
+        access_token: 'tmp', refresh_token: 'secret', scope: scopes.filter(s => !partial || !s.endsWith('/gmail.compose')).join(' '),
+      })).mockResolvedValueOnce(Response.json({email_verified:true,sub:'a',email:'a@example.org'}))
+        .mockImplementation(async () => Response.json({access_token:'tmp'}));
+      vi.stubGlobal('fetch', mock);
+      try {
+        expect((await app.request('/api/google/callback?code=c&state=' + params.get('state'), authed({}, {cookie}))).status).toBe(302);
+        for (const action of ['event','draft']) {
+          const allowed = action === 'event' ? calendarWrite : gmailWrite && !partial;
+          const result = await call('create', {id:'a', scope:'personal', email:'a@example.org', action, confirm:true, title:'test', start: NOW.toISOString()});
+          expect(result.status).toBe(allowed ? 200 : 403);
+        }
+        expect(mock).toHaveBeenCalledTimes(2 + 2 * Number(calendarWrite) + 2 * Number(gmailWrite && !partial));
+        mock.mockResolvedValueOnce(Response.json({error:'invalid_grant'}, {status:400}));
+        expect((await call('check',{id:'a'})).status).toBe(409);
+        mock.mockResolvedValueOnce(Response.json({}, {status:503}));
+        expect((await call('check',{id:'a'})).status).toBe(502);
+        expect((await call('renew',{id:'a',services:['tasks']})).status).toBe(400);
+        const renew = await call('renew',{id:'a'});
+        expect(new URL((await renew.json() as {url:string}).url).searchParams.get('scope')).toBe(scopes.filter(s => !partial || !s.endsWith('/gmail.compose')).join(' '));
+      } finally { vi.unstubAllGlobals(); }
+    },
+  );
 });
