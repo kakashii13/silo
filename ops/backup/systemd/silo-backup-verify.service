@@ -1,0 +1,11 @@
+[Unit]
+Description=Silo: restauración de prueba en Postgres aislado
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/silo-backup/bin/silo-backup-verify.sh
+ExecStartPost=-%h/silo-backup/bin/silo-backup-check.sh --quiet
+Nice=10
+IOSchedulingClass=idle

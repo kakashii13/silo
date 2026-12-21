@@ -39,18 +39,18 @@ function readColors(): Colors {
   const cs = getComputedStyle(document.documentElement);
   const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
   return {
-    bg: v('--bg', '#141210'),
-    bgElev: v('--bg-elev', '#1e1b18'),
-    border: v('--border-strong', '#56483e'),
-    text: v('--text', '#e9ede9'),
-    text2: v('--text-2', '#c5ccc6'),
-    text3: v('--text-3', '#9aa39c'),
-    accent: v('--accent', '#ff7a1a'),
-    warn: v('--warn', '#f2c063'),
-    danger: v('--danger', '#ff7a7a'),
-    work: v('--work', '#7cb4ff'),
-    personal: v('--personal', '#f0a6ca'),
-    font: v('--font', 'system-ui, sans-serif'),
+    bg: v('--bg', '#09090b'),
+    bgElev: v('--bg-elev', '#121215'),
+    border: v('--border-strong', '#3a3a44'),
+    text: v('--text', '#f4f4f6'),
+    text2: v('--text-2', '#b4b6be'),
+    text3: v('--text-3', '#838691'),
+    accent: v('--accent', '#22c55e'),
+    warn: v('--warn', '#e5b84b'),
+    danger: v('--danger', '#f87171'),
+    work: v('--work', '#60a5fa'),
+    personal: v('--personal', '#94a3b8'),
+    font: v('--font', "'Inter', ui-sans-serif, system-ui, sans-serif"),
   };
 }
 
@@ -463,7 +463,7 @@ class GraphEngine {
 
   private drawText(text: string, x: number, y: number, size: number, bold: boolean): void {
     const { ctx, colors } = this;
-    ctx.font = `${bold ? 650 : 520} ${size}px ${colors.font}`;
+    ctx.font = `${bold ? 600 : 500} ${size}px ${colors.font}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 3.5;
@@ -476,7 +476,7 @@ class GraphEngine {
 
   private drawPillLabel(text: string, x: number, y: number, size: number, color: string): void {
     const { ctx, colors } = this;
-    ctx.font = `560 ${size}px ${colors.font}`;
+    ctx.font = `500 ${size}px ${colors.font}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const tw = ctx.measureText(text).width;

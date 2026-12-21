@@ -1,0 +1,6 @@
+[Unit]
+Description=Silo: chequeo de respaldos (Uptime Kuma push)
+
+[Service]
+Type=oneshot
+ExecStart=-%h/silo-backup/bin/silo-backup-check.sh --quiet

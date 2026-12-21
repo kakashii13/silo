@@ -2,7 +2,7 @@
 // - Nunca intercepta /api/*, /telegram/* ni /health.
 // - /assets/* (hasheados e inmutables): cache-first; sólo guarda respuestas 200 'basic'.
 // - / y el resto del shell: network-first con fallback offline.
-const CACHE = 'silo-shell-v6';
+const CACHE = 'silo-shell-v7';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/favicon.svg', '/esfera-192.png', '/esfera-512.png'];
 
 self.addEventListener('install', (event) => {

@@ -305,5 +305,5 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
   c.header('X-Frame-Options', 'DENY');
   c.header('Referrer-Policy', 'no-referrer');
   c.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
-  if (c.req.path.startsWith('/api/')) c.header('Cache-Control', 'no-store');
+  if (c.req.path.startsWith('/api/') && !c.res.headers.get('Cache-Control')) c.header('Cache-Control', 'no-store');
 };

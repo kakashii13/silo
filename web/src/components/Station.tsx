@@ -13,8 +13,8 @@ const names = { calendar: 'Agenda', gmail: 'Gmail', drive: 'Drive' };
 type Service = keyof typeof names;
 type Account = { calendarWrite: boolean; gmailWrite: boolean; id: string; email: string; scope: string; services: Service[] };
 type Row = { title: string; date?: string; url?: string };
-const card = 'min-w-0 rounded-2xl border border-line bg-surface p-4 flex flex-col gap-3 text-sm';
-const button = 'rounded-xl border border-line px-3 py-2 hover:text-accent disabled:opacity-50';
+const card = 'silo-card min-w-0 rounded-2xl p-4 sm:p-5 flex flex-col gap-3 text-sm';
+const button = 'rounded-xl border border-line bg-surface-2/70 px-3 py-1.5 text-[0.82rem] font-medium text-fg-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-fg disabled:opacity-50';
 const post = <T,>(path: string, body: unknown) => api<T>(path, { method: 'POST', body });
 type Recognition = {
   lang: string;

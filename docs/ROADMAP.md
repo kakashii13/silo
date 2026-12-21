@@ -155,3 +155,7 @@ El detalle de las entregas sigue abajo. Silo ya identifica compromisos al pregun
 - [ ] Evaluar una aplicación Android con activación por voz. Medir batería y compatibilidad con el asistente del dispositivo antes de habilitar escucha en segundo plano.
 
 Google Tasks y Home Assistant quedan fuera del alcance actual.
+
+## Asistente personal
+
+[Plan de consumo, proactividad y automatización](ROADMAP-ASISTENTE.md)

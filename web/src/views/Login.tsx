@@ -26,7 +26,7 @@ export function Login({ auth, message, onLoggedIn }: { auth: AuthStatus | null; 
   return (
     <div className="grid min-h-dvh place-items-center px-4">
       <form
-        className="w-full max-w-sm rounded-2xl border border-line bg-surface p-7 text-center shadow-pop"
+        className="silo-glass w-full max-w-sm rounded-3xl p-7 text-center"
         onSubmit={async (e) => {
           e.preventDefault();
           if (mode !== 'token') return;

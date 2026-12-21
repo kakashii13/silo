@@ -20,8 +20,10 @@ import {
   Plus,
   Search,
   Settings2,
+  ShoppingCart,
   Sparkles,
   Sun,
+  Wallet,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -47,13 +49,15 @@ import { Tareas } from './views/Pendientes';
 import { Proyecto } from './views/Proyecto';
 import { Revisar } from './views/Revisar';
 import { Semanal } from './views/Semanal';
+import { Compras } from './views/Compras';
+import { Finanzas } from './views/Finanzas';
 
 // La página de ítem (Markdown/GFM) se carga aparte para mantener liviano el bundle inicial.
 const SystemPanel = lazy(() => import('./components/SystemPanel').then((m) => ({ default: m.SystemPanel })));
 const ItemPage = lazy(() => import('./views/ItemPage').then((m) => ({ default: m.ItemPage })));
 
-// Mismo orden que VIEW_KEYS: los atajos 1–7 siguen este listado.
-const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon }> = [
+// Mismo orden que VIEW_KEYS: los atajos 1–8 siguen este listado.
+const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon; personalOnly?: boolean }> = [
   { key: 'hoy', label: 'Hoy', icon: Sun },
   { key: 'tareas', label: 'Tareas', icon: ListTodo },
   { key: 'biblioteca', label: 'Biblioteca', icon: BookOpen },
@@ -61,8 +65,11 @@ const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon }> = [
   { key: 'revisar', label: 'Revisar', icon: Inbox },
   { key: 'mapa', label: 'Mapa', icon: Network },
   { key: 'semanal', label: 'Semanal', icon: CalendarCheck },
+  { key: 'compras', label: 'Compras', icon: ShoppingCart, personalOnly: true },
+  { key: 'finanzas', label: 'Finanzas', icon: Wallet, personalOnly: true },
 ];
 const MOBILE_NAV: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'buscar', 'mapa'];
+const MOBILE_NAV_PERSONAL: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'compras', 'finanzas'];
 const TITLES: Record<ViewKey, string> = {
   hoy: 'Hoy',
   tareas: 'Tareas',
@@ -71,6 +78,8 @@ const TITLES: Record<ViewKey, string> = {
   revisar: 'Revisar',
   mapa: 'Mapa',
   semanal: 'Revisión semanal',
+  compras: 'Compras',
+  finanzas: 'Finanzas',
 };
 /** "⌘K" en Apple, "Ctrl K" en el resto. */
 const PALETTE_HINT = /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
@@ -99,7 +108,7 @@ function useTheme(): [Theme, () => void, (t: Theme) => void] {
     const apply = () => {
       const resolved = theme === 'auto' ? (mq.matches ? 'light' : 'dark') : theme;
       document.documentElement.dataset.theme = resolved;
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#141210' : '#fbf8f4');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#09090b' : '#f4f6fa');
     };
     apply();
     mq.addEventListener('change', apply);
@@ -223,9 +232,11 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
       }
       if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || captureOpen) return;
       if (document.querySelector('[data-modal-open]')) return;
-      if (/^[1-7]$/.test(e.key)) {
+      if (/^[1-9]$/.test(e.key)) {
+        const target = VIEW_KEYS[Number(e.key) - 1];
+        if ((target === 'compras' || target === 'finanzas') && app.scope === 'work') return;
         e.preventDefault();
-        go(`#${VIEW_KEYS[Number(e.key) - 1]}`);
+        go(`#${target}`);
       } else if (e.key === 'n' || e.key === 'N') {
         e.preventDefault();
         setCaptureOpen(true);
@@ -240,12 +251,16 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [captureOpen, setCaptureOpen, openCreateModal]);
+  }, [captureOpen, setCaptureOpen, openCreateModal, app.scope]);
 
   const settings = useRef<HTMLDialogElement>(null);
   const [settingsTab, setSettingsTab] = useState<'google' | 'system'>('google');
   const wide =
-    route.name === 'mapa' ? 'max-w-[1400px]' : route.name === 'hoy' || route.name === 'biblioteca' || route.name === 'proyecto' || route.name === 'semanal' ? 'max-w-5xl' : 'max-w-3xl';
+    route.name === 'mapa'
+      ? 'max-w-[1400px]'
+      : route.name === 'hoy' || route.name === 'biblioteca' || route.name === 'proyecto' || route.name === 'semanal' || route.name === 'compras' || route.name === 'finanzas'
+        ? 'max-w-5xl'
+        : 'max-w-3xl';
 
   return (
     <div className="min-h-dvh md:pl-60">
@@ -331,6 +346,8 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
               {route.name === 'mapa' ? <Mapa /> : null}
               {route.name === 'proyecto' ? <Proyecto slug={route.slug} /> : null}
               {route.name === 'semanal' ? <Semanal /> : null}
+              {route.name === 'compras' ? <Compras /> : null}
+              {route.name === 'finanzas' ? <Finanzas /> : null}
             </main>
           </>
         )}
@@ -338,7 +355,7 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
 
       {/* Barra inferior (móvil): las 5 vistas principales; el resto vive en el drawer. */}
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-canvas/95 backdrop-blur-md md:hidden" aria-label="Vistas">
-        {NAV.filter((n) => MOBILE_NAV.includes(n.key)).map((n) => (
+        {NAV.filter((n) => (app.scope === 'personal' ? MOBILE_NAV_PERSONAL : MOBILE_NAV).includes(n.key)).map((n) => (
           <a
             key={n.key}
             href={`#${n.key}`}
@@ -391,7 +408,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
         <kbd>{PALETTE_HINT}</kbd>
       </button>
       <nav className="flex flex-col gap-0.5" aria-label="Vistas">
-        {NAV.map((n, i) => (
+        {NAV.filter((n) => !(n.personalOnly && scope === 'work')).map((n, i) => (
           <a
             key={n.key}
             href={`#${n.key}`}
@@ -551,7 +568,7 @@ function TopBar({ title, onMenu }: { title: string; onMenu: () => void }) {
         />
         <IconButton icon={Command} label={`Comandos (${PALETTE_HINT})`} onClick={() => setPaletteOpen(true)} data-testid="topbar-palette" />
         <SilenceMenu />
-        <IconButton icon={Plus} label="Capturar (N)" onClick={() => setCaptureOpen(true)} className="bg-accent text-accent-fg hover:bg-accent-strong hover:text-accent-fg md:hidden" />
+        <IconButton icon={Plus} label="Capturar (N)" onClick={() => setCaptureOpen(true)} className="bg-fg text-canvas hover:opacity-90 md:hidden" />
       </div>
     </header>
   );

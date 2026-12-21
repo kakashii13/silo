@@ -245,7 +245,7 @@ export function BulkBar({ selection, visibleIds, onApplied }: { selection: Selec
           </div>
         ) : null}
 
-        <div className="flex flex-col gap-2 rounded-2xl border border-line-strong bg-surface/95 p-2 shadow-pop backdrop-blur-md xl:flex-row xl:items-center">
+        <div className="silo-glass flex flex-col gap-2 rounded-2xl border-line-strong/80 p-2 shadow-pop xl:flex-row xl:items-center">
           <div className="flex items-center gap-1 pl-1">
             <span className="mr-1 text-[0.86rem] font-semibold whitespace-nowrap text-fg tabular-nums" data-testid="bulk-count">
               {plural(count, 'seleccionado', 'seleccionados')}

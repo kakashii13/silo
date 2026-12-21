@@ -1,0 +1,12 @@
+# Unidad de usuario (systemctl --user). Ver ops/backup/README.md → «Instalación». NO instalada todavía.
+[Unit]
+Description=Silo: respaldo privado cifrado (PostgreSQL + adjuntos)
+Wants=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/silo-backup/bin/silo-backup.sh
+ExecStartPost=-%h/silo-backup/bin/silo-backup-check.sh --quiet
+Nice=10
+IOSchedulingClass=idle

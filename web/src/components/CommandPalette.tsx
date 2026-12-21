@@ -19,6 +19,7 @@ import {
   Plus,
   Search,
   Settings2,
+  ShoppingCart,
   Sparkles,
   Sun,
   type LucideIcon,
@@ -158,6 +159,7 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
       ['revisar', 'Revisar', Inbox, '5'],
       ['mapa', 'Mapa', Network, '6'],
       ['semanal', 'Semanal', CalendarCheck, '7'],
+      ...(app.scope !== 'work' ? ([['compras', 'Compras', ShoppingCart, '8']] as Array<[string, string, LucideIcon, string]>) : []),
     ];
     for (const [key, label, icon, hint] of views) {
       out.push({ id: `view-${key}`, group: 'Vistas', icon, label, hint, keywords: `ir a vista ${key}`, run: () => go(`#${key}`) });

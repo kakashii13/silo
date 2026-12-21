@@ -54,9 +54,9 @@ export function KnowledgeCard({ item, layout = 'list', showProject = true, showS
         if (e.key === 'Enter') activate();
       }}
       className={cx(
-        'group flex min-w-0 cursor-pointer flex-col rounded-xl border border-line bg-surface px-4 py-3.5 transition-colors outline-none hover:border-line-strong focus-visible:border-accent',
+        'silo-card group flex min-w-0 cursor-pointer flex-col rounded-2xl px-4 py-3.5 outline-none focus-visible:border-accent',
         layout === 'grid' && 'h-full',
-        selected && 'border-accent/60 bg-accent/5 ring-1 ring-accent/30',
+        selected && 'border-accent/60 bg-accent/8 ring-1 ring-accent/30',
       )}
     >
       <div className="flex items-center gap-1.5 text-[0.75rem] font-medium text-fg-3">

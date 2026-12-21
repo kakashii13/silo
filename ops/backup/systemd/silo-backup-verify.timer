@@ -1,0 +1,9 @@
+[Unit]
+Description=Silo: restauración de prueba semanal (domingo 04:30 Argentina)
+
+[Timer]
+OnCalendar=Sun *-*-* 07:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

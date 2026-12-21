@@ -5,6 +5,13 @@ import {draftSource,linkedAccounts} from './google.js';
 import {briefSchema,readFeed} from '../reminders/briefs.js';
 import {askGoogle,workspace} from './workspace.js';
 import { googleRoutes, googleOwner } from './google.js';
+import { comprasRoutes } from './compras.js';
+import type { ComprasAccessConfig } from '../compras/auth.js';
+import type { ComprasStore } from '../compras/types.js';
+import type { Fetcher, PriceSource } from '../compras/sources/index.js';
+import { finanzasRoutes } from './finanzas.js';
+import type { FinanzasAccessConfig } from '../finanzas/auth.js';
+import type { FinanzasStore } from '../finanzas/types.js';
 // API REST de la Web App (montada en /api). Toda ruta salvo /auth/* exige autenticación.
 import { readFile } from 'node:fs/promises';
 import { basename, resolve, sep } from 'node:path';
@@ -50,6 +57,8 @@ export interface WebServices {
   system?: (identity: AuthIdentity) => Promise<Record<string,unknown>>;
   auth: WebAuthenticator;
   store: Store;
+  compras?: { access: ComprasAccessConfig; store?: ComprasStore; sources?: PriceSource[]; fetcher?: Fetcher };
+  finanzas?: { access: FinanzasAccessConfig; store?: FinanzasStore; fetcher?: typeof fetch };
   ai: AiService;
   messenger: Messenger;
   logger: Logger;
@@ -302,6 +311,28 @@ export function createApiApp(s: WebServices): Hono<Env> {
     return c.json(await s.system(identity));
   });
   api.route('/google', googleRoutes(s.store));
+  api.route(
+    '/compras',
+    comprasRoutes({
+      access: s.compras?.access ?? { enabled: false },
+      ...(s.compras?.store ? { store: s.compras.store } : {}),
+      ...(s.compras?.sources ? { sources: s.compras.sources } : {}),
+      ...(s.compras?.fetcher ? { fetcher: s.compras.fetcher } : {}),
+      now: s.now,
+    }),
+  );
+  api.route(
+    '/finanzas',
+    finanzasRoutes({
+      comprasAccess: s.compras?.access,
+      access: s.finanzas?.access ?? { enabled: false },
+      ...(s.finanzas?.store ? { store: s.finanzas.store } : {}),
+      ...(s.finanzas?.fetcher ? { fetcher: s.finanzas.fetcher } : {}),
+      ...(s.compras?.store ? { comprasStore: s.compras.store } : {}),
+      ai: s.ai,
+      now: s.now,
+    }),
+  );
   api.get('/overview', async (c) => {
     const scopeParam = c.req.query('scope');
     const scope = scopeParam === 'work' || scopeParam === 'personal' ? (scopeParam as Scope) : undefined;

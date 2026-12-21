@@ -1,0 +1,7 @@
+# Alternativa a systemd (NO instalado). El servidor de referencia está en UTC. Agregar con `crontab -e` cuando se decida.
+# Respaldo diario 03:40 AR (después del backup-silo.sh existente de 06:15 UTC, para no pisarse con él).
+40 6 * * *  $HOME/silo-backup/bin/silo-backup.sh        >> $HOME/.local/state/silo-backup/backup.log 2>&1
+# Restauración de prueba los domingos 04:30 AR.
+30 7 * * 0  $HOME/silo-backup/bin/silo-backup-verify.sh >> $HOME/.local/state/silo-backup/verify.log 2>&1
+# Chequeo/push a Uptime Kuma cada hora (sale 0/1/2).
+5 * * * *   $HOME/silo-backup/bin/silo-backup-check.sh --quiet >> $HOME/.local/state/silo-backup/check.log 2>&1

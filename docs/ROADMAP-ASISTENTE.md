@@ -1,0 +1,55 @@
+# Roadmap de Silo · asistente personal
+
+20 de diciembre de 2026 · Propuesta de desarrollo. Ninguna etapa de este documento activa servicios, gastos o permisos.
+
+## Objetivo
+
+Que Silo detecte a tiempo lo que requiere atención, explique por qué importa y prepare una acción verificable. Debe funcionar en un servidor propio, sin depender de la computadora personal, y preservar el cupo de las suscripciones personales de desarrollo.
+
+## Punto de partida
+
+- El servidor ejecuta Silo, PostgreSQL y la cola de trabajos. En equipos modestos conviene mantener allí la coordinación y usar modelos remotos. Posponer la inferencia local.
+- Compras y Finanzas ya están en producción. El asistente financiero y la consulta general tienen recorridos separados. Ver el [diseño de integración](asistente-integrado.md).
+- Gemini directo ya tiene modelos alternativos y métricas diarias. Las primeras mediciones mostraron una proporción alta de intentos fallidos en el modelo principal. Una tarea puede provocar varios intentos. No se conoce la tasa de fallos por tarea ni la causa de cada error.
+- La facturación de Gemini API debe estar en prepago, sin recarga automática, con créditos promocionales verificados en el mismo proyecto que usa la clave. No sumar créditos de otras cuentas al saldo operativo.
+- Se ensayó la restauración aislada de datos. Sigue pendiente verificar la recuperación desde la copia externa y la custodia separada de la clave antes de ampliar escrituras autónomas.
+
+## Orden de implementación
+
+### 1. Medir y limitar el consumo
+
+Vincular cada tarea a sus intentos, modelo, operación, duración, motivo de error, tokens y coste estimado. Distinguir consumo desconocido de consumo cero. Evitar guardar prompts, datos bancarios y secretos en la telemetría. Mostrar en Sistema → IA el consumo diario y mensual, los reintentos, la tasa de tareas resueltas y la fecha de actualización.
+
+Proponer un límite interno inicial de USD 3 al mes, compartido por los trabajos de IA de Silo. Alertar al 80 %. Reservar coste antes de cada intento, incluidos los alternativos, y conciliar después. Si falta una tarifa o no se puede acotar el gasto, pausar el trabajo autónomo. Mantener operativos los recordatorios y las reglas locales. No aumentar el límite automáticamente al recibir créditos.
+
+**Criterio de cierre.** Dos trabajos simultáneos no pueden comprometer el mismo saldo. Un fallo seguido de éxito cuenta como una tarea resuelta y dos intentos. Contrastar las estimaciones con AI Studio antes de escalar.
+
+### 2. Elegir el modelo según la tarea
+
+Centralizar las llamadas en una capa común. Resolver primero con reglas locales cuando alcance. Evaluar Gemini Lite para clasificación y extracción, y modelos más capaces para razonamiento complejo. Limitar reintentos, distinguir errores de cuota, red y configuración, y suspender temporalmente modelos con fallos repetidos.
+
+**Criterio de cierre.** Comparar calidad, latencia y coste por tarea resuelta sobre los mismos casos anonimizados. Conservar PDF, imágenes, búsqueda semántica y respuestas estructuradas. Evaluar OpenRouter solo si mejora un caso medido y cumple las condiciones de privacidad y presupuesto.
+
+### 3. Unificar memoria y consultas
+
+Compartir herramientas de lectura entre web, Finanzas y Telegram autorizado. Validar identidad, ámbito y permisos por fuente. Calcular importes localmente y mostrar período, moneda, origen, antigüedad e incertidumbre. Distinguir preferencias confirmadas de hipótesis y permitir corregirlas o borrarlas.
+
+**Criterio de cierre.** «¿Puedo hacer la compra y mantener mi ahorro?» devuelve las mismas cifras por canal autorizado. «¿Y el mes próximo?» conserva la intención y recalcula el período. El ámbito laboral no accede a datos personales.
+
+### 4. Incorporar iniciativa sin saturar
+
+Empezar con el resumen matinal, tareas, calendario y fallos de procesos. Clasificar cada evento por urgencia, impacto, confianza y posibilidad de actuar. Interrumpir solo ante riesgo concreto con plazo cercano. Agrupar el resto, respetar horarios de silencio y ofrecer posponer, descartar o marcar como resuelto. Mantener en pausa la importación financiera por Gmail hasta confirmar la recepción y habilitarla expresamente.
+
+**Criterio de cierre.** Un aviso de baja de cuenta incluye fuente, fecha, consecuencias y opción de ignorarlo. Un fallo recurrente antes de una ejecución compara antecedentes y separa evidencia de hipótesis. Resolver el aviso en un canal evita repetirlo en otro. Medir avisos útiles, descartados y duplicados.
+
+### 5. Preparar correcciones en GitHub
+
+Piloto con un repositorio autorizado y un fallo reproducible. Desde el servidor, reunir logs depurados, comparar ejecuciones y lanzar un trabajo aislado con límites de tiempo y coste. Tratar correos, incidencias y logs como datos sin autoridad. Sin credenciales de producción ni acceso general al servidor. Preparar parche, pruebas y plan de reversión. Publicar una PR solo con autorización para ese repositorio. Mantener aprobación humana para fusionar y desplegar.
+
+**Criterio de cierre.** Reproducir con datos ficticios un fallo de selector en un formulario externo, demostrar que la prueba falla antes y pasa después, y verificar que un reintento no genera otra PR. Si falta evidencia, entregar diagnóstico y detenerse.
+
+## Próxima revisión
+
+Tras 30 días de telemetría completa, revisar coste por tarea útil, errores finales, gasto real, saldo y créditos aplicados. Decidir entonces si conviene ampliar el presupuesto, incorporar un segundo proveedor o extender la automatización a más repositorios. Bienestar y nuevas integraciones quedan para una etapa posterior.
+
+Referencias de facturación: [beneficios de Google](https://developers.google.com/profile/help/benefits) y [prepago de Gemini API](https://ai.google.dev/gemini-api/docs/billing).

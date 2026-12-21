@@ -23,7 +23,9 @@
     "reindex": "tsx --env-file-if-exists=.env src/db/reindex-cli.ts",
     "reindex:prod": "node --env-file-if-exists=.env dist/db/reindex-cli.js",
     "import:notion": "tsx --env-file-if-exists=.env src/import/notion-cli.ts",
-    "import:notion:prod": "node --env-file-if-exists=.env dist/import/notion-cli.js"
+    "import:notion:prod": "node --env-file-if-exists=.env dist/import/notion-cli.js",
+    "import:compras": "tsx --env-file-if-exists=.env src/import/compras-cli.ts",
+    "import:compras:prod": "node --env-file-if-exists=.env dist/import/compras-cli.js"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.139",

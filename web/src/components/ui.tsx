@@ -13,14 +13,14 @@ type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 type Size = 'sm' | 'md';
 
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-accent text-accent-fg hover:bg-accent-strong border border-transparent shadow-sm',
-  secondary: 'bg-surface text-fg border border-line hover:bg-hover hover:border-line-strong',
-  ghost: 'bg-transparent text-fg-2 border border-transparent hover:bg-hover hover:text-fg',
+  primary: 'bg-fg text-canvas hover:opacity-90 border border-transparent shadow-sm',
+  secondary: 'silo-card text-fg hover:bg-hover/75',
+  ghost: 'bg-transparent text-fg-2 border border-transparent hover:bg-hover/75 hover:text-fg',
   danger: 'bg-transparent text-danger border border-transparent hover:bg-danger/10',
 };
 const SIZES: Record<Size, string> = {
-  sm: 'h-8 px-2.5 text-[0.82rem] gap-1.5 rounded-lg',
-  md: 'h-9 px-3.5 text-[0.9rem] gap-2 rounded-[10px]',
+  sm: 'h-8 px-3 text-[0.82rem] gap-1.5 rounded-xl',
+  md: 'h-9 px-3.5 text-[0.9rem] gap-2 rounded-xl',
 };
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -86,7 +86,7 @@ export function Badge({ children, tone = 'neutral', icon: Icon, className, title
     personal: 'bg-personal/10 text-personal border-personal/25',
   };
   return (
-    <span title={title} className={cx('inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-px text-[0.75rem] leading-5 font-medium', tones[tone], className)}>
+    <span title={title} className={cx('inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-px text-[0.74rem] leading-5 font-medium', tones[tone], className)}>
       {Icon ? <Icon className="size-3 shrink-0" aria-hidden /> : null}
       <span className="truncate">{children}</span>
     </span>
@@ -95,7 +95,7 @@ export function Badge({ children, tone = 'neutral', icon: Icon, className, title
 
 export function Segmented<T extends string>({ value, options, onChange, label, size = 'md' }: { value: T; options: Array<{ value: T; label: ReactNode; title?: string; className?: string }>; onChange: (v: T) => void; label: string; size?: Size }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex rounded-[10px] border border-line bg-surface-2 p-0.5">
+    <div role="group" aria-label={label} className="inline-flex rounded-full border border-line bg-surface-2/85 p-0.5 backdrop-blur-md">
       {options.map((o) => (
         <button
           key={o.value}
@@ -104,7 +104,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, s
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cx(
-            'inline-flex items-center gap-1.5 rounded-lg font-medium whitespace-nowrap transition-colors',
+            'inline-flex items-center gap-1.5 rounded-full font-medium whitespace-nowrap transition-colors',
             size === 'sm' ? 'h-7 px-2.5 text-[0.8rem]' : 'h-8 px-3 text-[0.85rem]',
             value === o.value ? 'bg-surface text-fg shadow-sm ring-1 ring-line' : 'text-fg-3 hover:text-fg',
             o.className,
@@ -126,7 +126,7 @@ export function Pill({ active, onClick, children, title }: { active: boolean; on
       onClick={onClick}
       className={cx(
         'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[0.82rem] font-medium whitespace-nowrap transition-colors',
-        active ? 'border-accent/40 bg-accent/12 text-accent' : 'border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg',
+        active ? 'border-accent/50 bg-surface text-fg ring-1 ring-accent/25' : 'border-line bg-surface text-fg-2 hover:border-line-strong hover:text-fg',
       )}
     >
       {children}
@@ -136,8 +136,8 @@ export function Pill({ active, onClick, children, title }: { active: boolean; on
 
 export function Empty({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line px-6 py-14 text-center">
-      <div className="mb-1 grid size-11 place-items-center rounded-xl bg-surface-2 text-fg-3">
+    <div className="silo-glass flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong/70 px-6 py-12 text-center">
+      <div className="mb-1 grid size-11 place-items-center rounded-2xl border border-line bg-surface-2/80 text-accent">
         <Icon className="size-5" aria-hidden />
       </div>
       <p className="font-medium text-fg">{title}</p>
@@ -163,7 +163,16 @@ export function SectionHead({ title, count, tone, children }: { title: string; c
   return (
     <div className="mb-2.5 flex items-center gap-2">
       <h2 className={cx('text-[0.78rem] font-semibold tracking-wider uppercase', tone === 'danger' ? 'text-danger' : 'text-fg-3')}>{title}</h2>
-      {count !== undefined ? <span className="rounded-md bg-surface-2 px-1.5 text-[0.72rem] font-medium text-fg-3 tabular-nums">{count}</span> : null}
+      {count !== undefined ? (
+        <span
+          className={cx(
+            'rounded-full px-2 py-px text-[0.72rem] font-semibold tabular-nums',
+            tone === 'danger' ? 'bg-danger/12 text-danger' : 'bg-surface-2 text-fg-3',
+          )}
+        >
+          {count}
+        </span>
+      ) : null}
       {children}
     </div>
   );

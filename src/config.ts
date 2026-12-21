@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { COMPRAS_OWNER_KEY_RE, comprasOwnerKey } from './compras/auth.js';
 
 const timeOfDay = z
   .string()
@@ -101,6 +102,48 @@ export const configSchema = z
           .map((e) => e.trim().toLowerCase())
           .filter(Boolean),
       ),
+
+    // Módulo personal Compras (apagado por defecto; exige propietario explícito)
+    COMPRAS_ENABLED: boolish.default(false),
+    COMPRAS_OWNER_EMAIL: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .email('COMPRAS_OWNER_EMAIL debe ser un email válido')
+        .transform((s) => s.trim().toLowerCase())
+        .optional(),
+    ),
+    COMPRAS_OWNER_KEY: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .trim()
+        .regex(COMPRAS_OWNER_KEY_RE, 'COMPRAS_OWNER_KEY debe tener formato compras:v1:<64 hex minúsculas>')
+        .optional(),
+    ),
+    COMPRAS_OWNER_ID: z.preprocess(emptyToUndefined, z.string().trim().min(3).max(120).optional()),
+    COMPRAS_ALLOW_TOKEN_OWNER: boolish.default(false),
+
+    // Módulo personal Finanzas (si se omite FINANZAS_*, hereda la configuración de COMPRAS_*)
+    FINANZAS_ENABLED: z.preprocess(emptyToUndefined, boolish.optional()),
+    FINANZAS_OWNER_EMAIL: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .email('FINANZAS_OWNER_EMAIL debe ser un email válido')
+        .transform((s) => s.trim().toLowerCase())
+        .optional(),
+    ),
+    FINANZAS_OWNER_KEY: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .trim()
+        .regex(COMPRAS_OWNER_KEY_RE, 'FINANZAS_OWNER_KEY debe tener formato compras:v1:<64 hex minúsculas>')
+        .optional(),
+    ),
+    FINANZAS_OWNER_ID: z.preprocess(emptyToUndefined, z.string().trim().min(3).max(120).optional()),
+    FINANZAS_ALLOW_TOKEN_OWNER: z.preprocess(emptyToUndefined, boolish.optional()),
   })
   .superRefine((cfg, ctx) => {
     if (cfg.LLM_PROVIDER === 'gemini' && !cfg.GEMINI_API_KEY) {
@@ -120,6 +163,27 @@ export const configSchema = z
     }
     if (cfg.WEB_AUTH_MODE === 'cloudflare' && !cfg.CF_ACCESS_AUD) {
       ctx.addIssue({ code: 'custom', path: ['CF_ACCESS_AUD'], message: 'CF_ACCESS_AUD es obligatorio con WEB_AUTH_MODE=cloudflare' });
+    }
+    if (cfg.COMPRAS_OWNER_KEY && cfg.COMPRAS_OWNER_EMAIL && comprasOwnerKey(cfg.COMPRAS_OWNER_EMAIL) !== cfg.COMPRAS_OWNER_KEY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['COMPRAS_OWNER_KEY'],
+        message: 'COMPRAS_OWNER_KEY no coincide con COMPRAS_OWNER_EMAIL',
+      });
+    }
+    if (cfg.COMPRAS_OWNER_KEY && cfg.COMPRAS_OWNER_ID && cfg.COMPRAS_OWNER_ID !== cfg.COMPRAS_OWNER_KEY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['COMPRAS_OWNER_ID'],
+        message: 'COMPRAS_OWNER_ID no puede diferir de COMPRAS_OWNER_KEY',
+      });
+    }
+    if (cfg.COMPRAS_OWNER_KEY && cfg.COMPRAS_ALLOW_TOKEN_OWNER) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['COMPRAS_ALLOW_TOKEN_OWNER'],
+        message: 'COMPRAS_ALLOW_TOKEN_OWNER no puede habilitarse junto con COMPRAS_OWNER_KEY',
+      });
     }
   });
 

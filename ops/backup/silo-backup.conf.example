@@ -1,0 +1,37 @@
+# Configuración de los respaldos privados de Silo en el servidor.
+# Copiar a ~/.config/silo-backup/silo-backup.conf (modo 600). Todo es opcional: estos son los valores por defecto.
+# Este archivo se "sourcea" desde bash: no poner secretos acá (la clave va en su propio archivo).
+
+# Stack y contenedor de la base de producción (sólo se LEE de ellos).
+SILO_STACK_DIR=/opt/stacks/silo
+SILO_DB_CONTAINER=silo-db-1
+
+# Dónde quedan los archivos cifrados (archives/) y el estado para el monitoreo.
+SILO_BACKUP_ROOT=$HOME/backups/silo-local
+SILO_BACKUP_STATE_DIR=$HOME/.local/state/silo-backup
+
+# Clave simétrica (crear con bin/silo-backup-keygen.sh). Modo 600, nunca en git.
+SILO_BACKUP_KEY_FILE=$HOME/.config/silo-backup/passphrase
+
+# 1 = guardar el .env del stack DENTRO del archivo cifrado (necesario para descifrar los tokens
+# de Google guardados en la base con GOOGLE_VAULT_KEY y para levantar el stack de cero).
+SILO_BACKUP_INCLUDE_ENV=1
+
+# Rotación: el más nuevo de cada día / semana ISO / mes.
+SILO_BACKUP_KEEP_DAILY=7
+SILO_BACKUP_KEEP_WEEKLY=5
+SILO_BACKUP_KEEP_MONTHLY=12
+
+# No empezar si queda menos que esto libre en SILO_BACKUP_ROOT.
+SILO_BACKUP_MIN_FREE_MB=2048
+SILO_BACKUP_ZSTD_LEVEL=10
+
+# Restauración de prueba: misma imagen que producción, sin red, con límite de memoria.
+SILO_RESTORE_IMAGE=pgvector/pgvector:pg16
+SILO_RESTORE_MEMORY=256m
+
+# Umbrales del monitoreo (silo-backup-check.sh).
+SILO_CHECK_MAX_BACKUP_AGE_H=26
+SILO_CHECK_MAX_VERIFY_AGE_H=192
+# Archivo con la URL "push" de Uptime Kuma (http://127.0.0.1:3001/api/push/<token>). Opcional, modo 600.
+SILO_KUMA_PUSH_URL_FILE=$HOME/.config/silo-backup/kuma-push-url

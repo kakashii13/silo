@@ -1,0 +1,10 @@
+[Unit]
+Description=Silo: respaldo privado diario (03:40 Argentina)
+
+[Timer]
+OnCalendar=*-*-* 06:40:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

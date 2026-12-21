@@ -1,4 +1,5 @@
-import { mkdir, readdir, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from "node:crypto";
+import { chmod, mkdir, rename, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Logger } from 'pino';
 import { itemLine } from '../bot/format.js';
@@ -90,10 +91,17 @@ export function backupsToPrune(files: string[], keep: number): string[] {
 
 export async function runBackup(deps: { store: Store; logger: Logger; dataDir: string; timezone: string; retentionDays: number; now: () => Date }): Promise<string> {
   const dir = join(deps.dataDir, 'backups');
-  await mkdir(dir, { recursive: true });
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700);
   const data = await deps.store.exportAll();
   const file = join(dir, backupFilename(deps.now(), deps.timezone));
-  await writeFile(file, JSON.stringify({ exported_at: deps.now().toISOString(), version: 1, ...data }, null, 2), 'utf8');
+  const temp = join(dir, randomUUID() + '.tmp');
+  try {
+    await writeFile(temp, JSON.stringify({ exported_at: deps.now().toISOString(), version: 1, ...data }, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await rename(temp, file);
+  } finally {
+    await unlink(temp).catch(() => undefined);
+  }
   for (const old of backupsToPrune(await readdir(dir), deps.retentionDays)) {
     await unlink(join(dir, old)).catch(() => undefined);
   }

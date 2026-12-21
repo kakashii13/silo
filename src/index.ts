@@ -12,6 +12,8 @@ import { runMigrations } from './db/migrate.js';
 import { createPool } from './db/pool.js';
 import { pgBriefLease } from './db/brief-lease.js';
 import { PgStore } from './db/store.js';
+import { PgComprasStore } from './compras/store.js';
+import { PgFinanzasStore } from './finanzas/store.js';
 import { fetchLinkSnapshot } from './extract/links.js';
 import { extractPdfText } from './extract/pdf.js';
 import { createWebAuthenticator } from './http/auth.js';
@@ -45,6 +47,8 @@ async function main(): Promise<void> {
   if (applied.length) logger.info({ applied }, 'Migraciones aplicadas');
 
   const store = new PgStore(pool);
+  const comprasStore = new PgComprasStore(pool);
+  const finanzasStore = new PgFinanzasStore(pool);
   const ai = createAiService(config, logger, metric => saveMetric(pool,metric).catch(() => {
     logger.warn('No se pudo registrar el consumo de IA');
   }));
@@ -154,6 +158,32 @@ async function main(): Promise<void> {
           healthy: () => queue.healthy(), telegram: !!config.TELEGRAM_BOT_TOKEN,
         }),
         store,
+        compras: {
+          access: {
+            enabled: config.COMPRAS_ENABLED,
+            ...(config.COMPRAS_OWNER_EMAIL ? { ownerEmail: config.COMPRAS_OWNER_EMAIL } : {}),
+            ...(config.COMPRAS_OWNER_KEY ? { ownerKey: config.COMPRAS_OWNER_KEY } : {}),
+            ...(config.COMPRAS_OWNER_ID ? { ownerId: config.COMPRAS_OWNER_ID } : {}),
+            allowTokenOwner: config.COMPRAS_ALLOW_TOKEN_OWNER,
+          },
+          store: comprasStore,
+        },
+        finanzas: {
+          access: {
+            enabled: config.FINANZAS_ENABLED ?? config.COMPRAS_ENABLED,
+            ...((config.FINANZAS_OWNER_EMAIL ?? config.COMPRAS_OWNER_EMAIL)
+              ? { ownerEmail: config.FINANZAS_OWNER_EMAIL ?? config.COMPRAS_OWNER_EMAIL }
+              : {}),
+            ...((config.FINANZAS_OWNER_KEY ?? config.COMPRAS_OWNER_KEY)
+              ? { ownerKey: config.FINANZAS_OWNER_KEY ?? config.COMPRAS_OWNER_KEY }
+              : {}),
+            ...((config.FINANZAS_OWNER_ID ?? config.COMPRAS_OWNER_ID)
+              ? { ownerId: config.FINANZAS_OWNER_ID ?? config.COMPRAS_OWNER_ID }
+              : {}),
+            allowTokenOwner: config.FINANZAS_ALLOW_TOKEN_OWNER ?? config.COMPRAS_ALLOW_TOKEN_OWNER,
+          },
+          store: finanzasStore,
+        },
         ai,
         messenger,
         logger,

@@ -174,9 +174,9 @@ export function ItemCard({ item, snooze = true, showScope = true, showProject = 
       data-id={item.id}
       data-selected={selecting ? String(selected) : undefined}
       className={cx(
-        'group relative flex items-start gap-3 rounded-xl border border-line bg-surface px-3.5 py-3 transition-[border-color,background-color,opacity,transform] hover:border-line-strong',
+        'silo-card group relative flex items-start gap-3 rounded-2xl px-4 py-3.5',
         item.priority === 'high' && actionable && 'border-l-2 border-l-danger',
-        selected && 'border-accent/60 bg-accent/5 ring-1 ring-accent/30',
+        selected && 'border-accent/60 bg-accent/8 ring-1 ring-accent/30',
         leaving && 'card-leaving',
       )}
     >

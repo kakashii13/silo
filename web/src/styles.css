@@ -6,71 +6,90 @@
   font-display: swap;
   src: url('./fonts/inter.woff2') format('woff2');
 }
-@font-face {
-  font-family: 'Space Grotesk';
-  font-weight: 500 600;
-  font-display: swap;
-  src: url('./fonts/space-grotesk.woff2') format('woff2');
-}
-@layer base {
-  h1, h2, h3, .silo-brand {
-    font-family: 'Space Grotesk', var(--font);
-    letter-spacing: -0.025em;
-  }
-  ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
-  :root:not([data-theme='light']) .prose-silo a { color: #ff9a4d; }
-  :root:not([data-theme='light']) .prose-silo a:hover { color: #ffc08f; }
-}
 
 /* ---------------------------------------------------------------------------
-   Tokens de diseño (compartidos con el Canvas del Mapa vía getComputedStyle).
-   Oscuro por defecto; [data-theme="light"] lo sobreescribe.
+   Tokens de diseño · Liquid Glass neutro + Acento verde selectivo
+   Oscuro negro/grafito por defecto; claro blanco/gris azulado frío.
+   Compartidos con el Canvas del Mapa vía getComputedStyle.
    --------------------------------------------------------------------------- */
 :root {
   color-scheme: dark;
   --font: 'Inter', 'InterVariable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
 
-  --bg: #141210;
-  --bg-elev: #1e1b18;
-  --bg-elev-2: #28231f;
-  --bg-hover: #332c26;
-  --border: #39322c;
-  --border-strong: #56483e;
-  --text: #e9ede9;
-  --text-2: #c5ccc6;
-  --text-3: #9aa39c;
-  --accent: #ff7a1a;
-  --accent-strong: #ff9a4d;
-  --accent-fg: #0b0b0b;
-  --warn: #f2c063;
-  --danger: #ff7a7a;
-  --ok: #5fd49a;
-  --work: #7cb4ff;
-  --personal: #f0a6ca;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.25);
+  /* Oscuro negro con superficies grafito */
+  --bg: #09090b;
+  --bg-elev: #121215;
+  --bg-elev-2: #18181c;
+  --bg-hover: #222228;
+  --border: #26262d;
+  --border-strong: #3a3a44;
+  --text: #f4f4f6;
+  --text-2: #b4b6be;
+  --text-3: #838691;
+
+  /* Verde solo como acento selectivo (iconos activos, foco, éxito, indicadores) */
+  --accent: #22c55e;
+  --accent-strong: #4ade80;
+  --accent-fg: #05140b;
+  --warn: #e5b84b;
+  --danger: #f87171;
+  --ok: #22c55e;
+  --work: #60a5fa;
+  --personal: #94a3b8;
+
+  /* Liquid Glass neutro (grafito translúcido) */
+  --glass-bg: rgb(18 18 21 / 0.76);
+  --glass-bg-strong: rgb(16 16 19 / 0.90);
+  --glass-nav: rgb(9 9 11 / 0.78);
+  --glass-border: rgb(255 255 255 / 0.10);
+  --glass-specular: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  --glass-accent-bg: rgb(255 255 255 / 0.08);
+  --ambient-1: rgb(255 255 255 / 0.035);
+  --ambient-2: rgb(148 163 184 / 0.03);
+  --ambient-3: rgb(255 255 255 / 0.02);
+
+  --shadow: 0 2px 8px rgb(0 0 0 / 0.42), 0 20px 44px -14px rgb(0 0 0 / 0.68);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.30), 0 10px 26px -14px rgb(0 0 0 / 0.50);
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --bg: #fbf8f4;
+
+  /* Claro blanco y gris azulado frío */
+  --bg: #f4f6fa;
   --bg-elev: #ffffff;
-  --bg-elev-2: #f6efe8;
-  --bg-hover: #f2e7dd;
-  --border: #e7ddd4;
-  --border-strong: #ccbcaf;
-  --text: #211c18;
-  --text-2: #574e46;
-  --text-3: #74685f;
-  --accent: #b84400;
-  --accent-strong: #943600;
+  --bg-elev-2: #eaeff6;
+  --bg-hover: #dfe6f0;
+  --border: #d5dce7;
+  --border-strong: #b6c2d3;
+  --text: #0f172a;
+  --text-2: #475569;
+  --text-3: #5b697c;
+
+  /* Verde solo como acento selectivo (iconos activos, foco, éxito, indicadores) */
+  --accent: #15803d;
+  --accent-strong: #166534;
   --accent-fg: #ffffff;
-  --warn: #b7791f;
-  --danger: #d64545;
-  --ok: #1f9d63;
-  --work: #2f74d0;
-  --personal: #c2558a;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 8px 24px rgb(0 0 0 / 0.08);
+  --warn: #925607;
+  --danger: #c8333f;
+  --ok: #15803d;
+  --work: #2563eb;
+  --personal: #64748b;
+
+  /* Liquid Glass neutro (blanco / gris azulado) */
+  --glass-bg: rgb(255 255 255 / 0.78);
+  --glass-bg-strong: rgb(255 255 255 / 0.90);
+  --glass-nav: rgb(244 246 250 / 0.80);
+  --glass-border: rgb(255 255 255 / 0.86);
+  --glass-specular: inset 0 1px 0 rgb(255 255 255 / 0.95), inset 0 0 0 1px rgb(15 23 42 / 0.05);
+  --glass-accent-bg: rgb(255 255 255 / 0.88);
+  --ambient-1: rgb(148 163 184 / 0.14);
+  --ambient-2: rgb(203 213 225 / 0.22);
+  --ambient-3: rgb(226 232 240 / 0.24);
+
+  --shadow: 0 2px 6px rgb(15 23 42 / 0.06), 0 18px 40px -12px rgb(15 23 42 / 0.12);
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -12px rgb(15 23 42 / 0.08);
 }
 
 @theme inline {
@@ -100,9 +119,15 @@
   html {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
+    background-color: var(--bg);
   }
   body {
-    background: var(--bg);
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(62rem 38rem at 8% -8%, var(--ambient-1), transparent 62%),
+      radial-gradient(50rem 36rem at 96% 4%, var(--ambient-2), transparent 58%),
+      radial-gradient(46rem 34rem at 52% 104%, var(--ambient-3), transparent 64%);
+    background-attachment: fixed;
     color: var(--text);
     font-family: var(--font);
     font-size: 15px;
@@ -111,13 +136,20 @@
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
+  h1,
+  h2,
+  h3,
+  .silo-brand {
+    font-family: var(--font);
+    letter-spacing: -0.025em;
+  }
   ::selection {
-    background: color-mix(in srgb, var(--accent) 30%, transparent);
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
   }
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
-    border-radius: 6px;
+    border-radius: 8px;
   }
   button {
     cursor: pointer;
@@ -131,41 +163,191 @@
     font: inherit;
     color: inherit;
   }
+  input[type='checkbox'],
+  input[type='radio'] {
+    accent-color: var(--accent);
+  }
   kbd {
     font-family: var(--font-mono);
     font-size: 0.7rem;
-    padding: 0.05rem 0.35rem;
-    border-radius: 5px;
+    padding: 0.08rem 0.38rem;
+    border-radius: 6px;
     border: 1px solid var(--border);
     color: var(--text-3);
-    background: var(--bg-elev-2);
+    background: color-mix(in srgb, var(--bg-elev-2) 85%, transparent);
+    box-shadow: inset 0 1px 0 var(--glass-border);
   }
 }
 
+/* ---------------------------------------------------------------------------
+   Estilado del Shell (App.tsx) con Liquid Glass sin modificar App.tsx
+   --------------------------------------------------------------------------- */
 @layer components {
+  /* Sidebar desktop: cristal neutro translúcido y acento verde solo en icono activo */
+  aside[aria-label='Navegación principal'] {
+    background: var(--glass-nav);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    border-right-color: color-mix(in srgb, var(--border) 78%, transparent);
+    box-shadow: inset -1px 0 0 var(--glass-border);
+  }
+  aside[aria-label='Navegación principal'] a[aria-current='page'],
+  [data-testid='mobile-drawer'] a[aria-current='page'] {
+    background: var(--glass-accent-bg);
+    color: var(--text);
+    box-shadow:
+      inset 0 1px 0 var(--glass-border),
+      inset 0 0 0 1px color-mix(in srgb, var(--border-strong) 72%, transparent),
+      0 2px 8px -4px rgb(0 0 0 / 0.16);
+  }
+  aside[aria-label='Navegación principal'] [data-testid='sidebar-palette'],
+  [data-testid='mobile-drawer'] [data-testid='sidebar-palette'] {
+    border-radius: 12px;
+    background: var(--glass-bg);
+    border-color: color-mix(in srgb, var(--border) 88%, transparent);
+    box-shadow: var(--glass-specular);
+  }
+
+  /* Topbar sticky: cristal sutil */
+  header.sticky {
+    background: var(--glass-nav);
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
+    border-bottom-color: color-mix(in srgb, var(--border) 72%, transparent);
+    box-shadow: inset 0 -1px 0 var(--glass-border);
+  }
+
+  /* Barra inferior móvil: cristal Liquid Glass con indicador esmeralda */
+  nav.safe-bottom[aria-label='Vistas'] {
+    background: var(--glass-nav);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    border-top-color: color-mix(in srgb, var(--border) 72%, transparent);
+    box-shadow:
+      inset 0 1px 0 var(--glass-border),
+      0 -6px 24px -10px rgb(0 0 0 / 0.18);
+  }
+  nav.safe-bottom[aria-label='Vistas'] a[aria-current='page']::before {
+    content: '';
+    position: absolute;
+    top: 4px;
+    width: 28px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+
+  /* Drawer móvil, modales, diálogos y menús flotantes */
+  [data-testid='mobile-drawer'] aside[role='dialog'],
+  dialog#workspace-settings,
+  [data-modal-open] [role='dialog'],
+  [role='menu'] {
+    background: var(--glass-bg-strong);
+    backdrop-filter: blur(24px) saturate(175%);
+    -webkit-backdrop-filter: blur(24px) saturate(175%);
+    border-color: color-mix(in srgb, var(--border-strong) 70%, transparent);
+    box-shadow: var(--glass-specular), var(--shadow);
+  }
+  dialog#workspace-settings::backdrop {
+    background: rgb(0 0 0 / 0.58);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+
+  /* Superficies reutilizables Liquid Glass */
+  .silo-glass {
+    background: var(--glass-bg);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+    box-shadow: var(--glass-specular), var(--shadow-card);
+  }
+  .silo-card {
+    background: var(--glass-bg);
+    border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+    box-shadow: var(--glass-specular), var(--shadow-card);
+    transition:
+      border-color 150ms ease,
+      background-color 150ms ease,
+      box-shadow 180ms ease,
+      transform 150ms ease;
+  }
+  .silo-card:hover {
+    border-color: color-mix(in srgb, var(--border-strong) 92%, transparent);
+  }
+  .silo-kpi-featured {
+    background: var(--glass-bg-strong);
+    border: 1px solid color-mix(in srgb, var(--border-strong) 82%, transparent);
+    box-shadow: var(--glass-specular), var(--shadow-card);
+  }
+
+  /* Tablas legibles con jerarquía (reutilizable en cualquier vista) */
+  .silo-table-wrap {
+    overflow-x: auto;
+    border-radius: 16px;
+    border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+    background: var(--glass-bg);
+    box-shadow: var(--glass-specular), var(--shadow-card);
+  }
+  .silo-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+  }
+  .silo-table th {
+    padding: 0.65rem 0.9rem;
+    text-align: left;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    background: color-mix(in srgb, var(--bg-elev-2) 78%, transparent);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .silo-table td {
+    padding: 0.72rem 0.9rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+    color: var(--text);
+    vertical-align: middle;
+  }
+  .silo-table tbody tr:hover {
+    background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
+  }
+  .silo-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  /* Inputs */
   .input {
     width: 100%;
-    background: var(--bg-elev-2);
+    background: color-mix(in srgb, var(--bg-elev-2) 82%, transparent);
     border: 1px solid var(--border);
-    border-radius: 9px;
-    padding: 0.45rem 0.7rem;
+    border-radius: 11px;
+    padding: 0.48rem 0.75rem;
     font-size: 0.9rem;
+    box-shadow: inset 0 1px 0 var(--glass-border);
     transition:
-      border-color 120ms,
-      box-shadow 120ms;
+      border-color 140ms ease,
+      background-color 140ms ease,
+      box-shadow 140ms ease;
   }
   .input:hover {
     border-color: var(--border-strong);
   }
   .input:focus {
     outline: none;
+    background: var(--bg-elev);
     border-color: var(--accent);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
   }
   select.input {
     appearance: none;
-    padding-right: 1.8rem;
-    background-image: linear-gradient(45deg, transparent 50%, var(--text-3) 50%), linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
+    padding-right: 1.9rem;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--text-3) 50%),
+      linear-gradient(135deg, var(--text-3) 50%, transparent 50%);
     background-position:
       calc(100% - 14px) 52%,
       calc(100% - 9px) 52%;
@@ -220,7 +402,7 @@
 .prose-silo h6 {
   font-weight: 650;
   line-height: 1.3;
-  letter-spacing: -0.012em;
+  letter-spacing: -0.015em;
   scroll-margin-top: 5.5rem;
   color: var(--text);
 }
@@ -248,11 +430,12 @@
 .prose-silo a {
   color: var(--accent);
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--accent) 42%, transparent);
   text-underline-offset: 3px;
 }
 .prose-silo a:hover {
-  text-decoration-color: var(--accent);
+  color: var(--accent-strong);
+  text-decoration-color: var(--accent-strong);
 }
 .prose-silo strong {
   font-weight: 650;
@@ -290,8 +473,10 @@
 }
 .prose-silo blockquote {
   margin: 1em 0;
-  padding: 0.2em 1em;
+  padding: 0.35em 1em;
   border-left: 3px solid var(--border-strong);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--bg-elev-2) 55%, transparent);
   color: var(--text-2);
 }
 .prose-silo hr {
@@ -304,7 +489,7 @@
   font-size: 0.86em;
   background: var(--bg-elev-2);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 0.1em 0.35em;
 }
 .prose-silo pre {
@@ -325,17 +510,23 @@
 }
 .prose-silo th,
 .prose-silo td {
-  border-bottom: 1px solid var(--border);
-  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  padding: 0.58rem 0.8rem;
   text-align: left;
   vertical-align: top;
 }
 .prose-silo th {
+  font-size: 0.76rem;
   font-weight: 600;
-  color: var(--text-2);
-  background: var(--bg-elev-2);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  background: color-mix(in srgb, var(--bg-elev-2) 82%, transparent);
   border-bottom-color: var(--border-strong);
   white-space: nowrap;
+}
+.prose-silo tbody tr:hover {
+  background: color-mix(in srgb, var(--bg-hover) 45%, transparent);
 }
 .prose-silo tr:last-child td {
   border-bottom: 0;
