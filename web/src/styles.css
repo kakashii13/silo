@@ -17,10 +17,10 @@
   --font: 'Inter', 'InterVariable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
 
-  /* Oscuro negro con superficies grafito */
-  --bg: #09090b;
-  --bg-elev: #121215;
-  --bg-elev-2: #18181c;
+  /* Oscuro azulado */
+  --bg: #0b0e15;
+  --bg-elev: #121722;
+  --bg-elev-2: #191f2d;
   --bg-hover: #222228;
   --border: #26262d;
   --border-strong: #3a3a44;
@@ -29,8 +29,8 @@
   --text-3: #838691;
 
   /* Verde solo como acento selectivo (iconos activos, foco, éxito, indicadores) */
-  --accent: #22c55e;
-  --accent-strong: #4ade80;
+  --accent: #60ddc5;
+  --accent-strong: #87ead7;
   --accent-fg: #05140b;
   --warn: #e5b84b;
   --danger: #f87171;

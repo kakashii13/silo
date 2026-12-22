@@ -145,11 +145,14 @@ describe('clasificación de entrada única', () => {
   });
 
   it('cuida #privado evitando envío automático a IA', () => {
+    for (const text of ['Pregunta: #privado ¿qué pasó?', 'Encargo: MacBook #privado.', 'w:#privado comparar precios', 'Pregunta: datos #privada']) {
+      expect(classifyInput(text)).toMatchObject({ kind: 'ambiguous', suggested: ['save_note', 'save_task'] });
+    }
     const priv = classifyInput('clave del router #privado');
     expect(priv).toMatchObject({
       kind: 'ambiguous',
       privateFlag: true,
-      suggested: ['save_note', 'save_task', 'ask'],
+      suggested: ['save_note', 'save_task'],
     });
 
     const explicitPriv = classifyInput('Nota: clave del router #privado');

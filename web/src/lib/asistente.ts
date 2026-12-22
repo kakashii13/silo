@@ -69,7 +69,7 @@ export type AsistenteData = {
 export const INPUT_MAX = 1000;
 export const PREVIOUS_MAX = 1000;
 
-const PRIVATE_RE = /(?:^|\s)#privado(?=\s|$)/i;
+const PRIVATE_RE = /#privad[oa]\b/i;
 const WORK_PREFIX_RE = /^(?:w|trabajo)\s*:\s*/i;
 const PERSONAL_PREFIX_RE = /^(?:p|personal)\s*:\s*/i;
 
@@ -131,6 +131,19 @@ export function classifyInput(raw: string, hasThread = false): InputIntent | nul
     return { kind: 'save_task', text, explicit: true, privateFlag, ...scopeExtra };
   }
 
+  // Con #privado sin prefijo explícito, priorizamos guardar antes que enviar a IA.
+  if (privateFlag) {
+    return {
+      kind: 'ambiguous',
+      text: rest,
+      reason: 'unclear_intent',
+      suggested: ['save_note', 'save_task'],
+      privateFlag: true,
+      capabilityNote: 'Solo podés guardar este mensaje como nota o tarea privada.',
+      ...scopeExtra,
+    };
+  }
+
   if (ENCARGO_PREFIX_RE.test(rest)) {
     const text = rest.replace(ENCARGO_PREFIX_RE, '').trim();
     if (!text) return null;
@@ -151,19 +164,6 @@ export function classifyInput(raw: string, hasThread = false): InputIntent | nul
       suggested: privateFlag ? ['save_task', 'save_note'] : ['save_task', 'open_encargo', 'ask'],
       privateFlag,
       capabilityNote: 'Silo no compra, reserva ni envía mensajes por su cuenta. Podés guardarlo como tarea o abrir un encargo para comparar precios.',
-      ...scopeExtra,
-    };
-  }
-
-  // Con #privado sin prefijo explícito, priorizamos guardar antes que enviar a IA.
-  if (privateFlag) {
-    return {
-      kind: 'ambiguous',
-      text: rest,
-      reason: 'unclear_intent',
-      suggested: ['save_note', 'save_task', 'ask'],
-      privateFlag: true,
-      capabilityNote: 'Marcado como #privado: no se enviará a IA externa al guardar.',
       ...scopeExtra,
     };
   }

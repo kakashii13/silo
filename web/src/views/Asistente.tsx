@@ -67,7 +67,7 @@ const ACTION_META: Record<AsistenteActionKind, { label: string; icon: typeof Spa
   ask: { label: 'Preguntar', icon: Sparkles },
   save_note: { label: 'Guardar nota', icon: StickyNote },
   save_task: { label: 'Guardar tarea', icon: ListTodo },
-  open_encargo: { label: 'Abrir encargo (comparar precios)', icon: ClipboardCheck },
+  open_encargo: { label: 'Comparar MacBook (demo)', icon: ClipboardCheck },
 };
 
 async function loadAsistenteData(scope: 'all' | 'personal' | 'work'): Promise<AsistenteData> {
@@ -133,7 +133,7 @@ export function Asistente() {
 
   const runAsk = async (question: string, privateFlag: boolean) => {
     const clean = stripPrivateTag(question);
-    if (!clean || asking) return;
+    if (!clean || asking || privateFlag) return;
     const token = ++askToken.current;
     const previous = buildPreviousContext(turns);
     const userTurn: ConversationTurn = {
@@ -244,12 +244,12 @@ export function Asistente() {
       setInput('');
       const href = encargoHref(res.item);
       setCreatedBanner({
-        title: 'Encargo abierto',
-        detail: `${res.item.title} · ${SCOPE_LABELS[targetArea]} · Comparación de precios`,
+        title: 'Encargo de demostración abierto',
+        detail: `${res.item.title} · ${SCOPE_LABELS[targetArea]} · Precios ficticios`,
         href,
         actionLabel: 'Ver encargo',
       });
-      toast('Encargo creado');
+      toast('Encargo demo creado');
       bump();
       reload();
     } catch (err) {
@@ -288,6 +288,10 @@ export function Asistente() {
     if (asking || busyWrite) return;
     const intent = classifyInput(input, turns.length > 0);
     if (!intent) return;
+    if (intent.scopeHint && intent.scopeHint !== scope && (intent.kind === 'ask' || intent.kind === 'ambiguous')) {
+      toast('Para esta consulta, cambiá al ámbito ' + SCOPE_LABELS[intent.scopeHint] + ' antes de continuar.');
+      return;
+    }
 
     if (intent.kind === 'ambiguous') {
       setPendingChoice({
