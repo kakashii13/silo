@@ -72,3 +72,13 @@ En desarrollo local, sin desplegar.
 - Exige que GOOGLE_TELEGRAM_OWNER coincida con un perfil que hoy pueda entrar a la web: el de la clave compartida, o un correo de CF_ACCESS_ALLOWED_EMAILS con Cloudflare. Si no coincide, `/encargos` responde que no está disponible y los pedidos se capturan. Con Cloudflare y la lista vacía no se puede comprobar, así que queda desactivado.
 - El enlace usa el origen de GOOGLE_REDIRECT_URI. Sin una dirección HTTPS, el bot remite a la web.
 - Responder, corregir, reintentar y cancelar se hacen en la web. El bot no avisa cuando un encargo termina. Si Telegram entrega dos veces el mismo mensaje, puede crear dos encargos.
+
+## Agentes dentro de los encargos
+
+El [contrato local](SISTEMA.md#agentes) permite que un paso delegue en un agente. Todavía no hay ninguno conectado. Propuesta para mostrarlo sin duplicar estados:
+
+- **Una sola fuente.** El estado sale siempre de `encargos`. No crear tareas ni recordatorios espejo. Hoy y Telegram muestran un resumen y enlazan a `#encargos/<ámbito>/<id>`, el único detalle.
+- **Hoy.** Sumar a la vista existente los encargos que esperan respuesta, bloqueados o fallidos, solo si hay alguno. Consultarlos por estado: la lista actual se limita a los 100 más recientes y podría omitir uno viejo. Antes, permitir descartar los bloqueados y fallidos, que hoy no admiten cancelación y quedarían fijos.
+- **Telegram.** Usar la misma consulta en `/hoy`, sin comando nuevo. Los botones llevan ámbito, identificador y revisión, y llaman a la misma operación que la web. Una revisión vieja se rechaza. El perfil sale de `GOOGLE_TELEGRAM_OWNER`. Si falta o no coincide con el de la web, avisar en lugar de mostrar una lista vacía.
+- **Avisos.** Derivarlos de `encargo_events` (`asked`, `blocked`, `failed` y `done`) y guardar solo el último evento entregado. Antes de enviar, comprobar que el encargo siga en ese estado y respetar el silencio.
+- **Detalle.** Los pasos del agente ya aparecen con título, estado y resumen. No sumar una pantalla de agentes ni mostrar su salida cruda.

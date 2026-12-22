@@ -110,7 +110,10 @@ La versión desplegada en Ellie corresponde a fc23583. Pasaron 498 pruebas con P
 - [x] Comparador demo integrado en la web. Prueba de creación, aclaración de moneda y resultado con PostgreSQL.
 - [x] Consultar encargos desde Telegram y crear la comparación demo con un pedido inequívoco. En desarrollo local, sin desplegar.
 - [ ] Responder, corregir y cancelar encargos desde Telegram.
-- [ ] Usar fuentes reales fechadas.
+- [x] Contrato local para delegar un paso en un agente, con adaptador de prueba. Sin conectar. Ver [Sistema](SISTEMA.md#agentes).
+- [ ] Mostrar en Hoy los encargos que necesitan atención y permitir descartar los bloqueados y fallidos.
+- [x] Adaptador de precios de tres tiendas probado con datos de ejemplo. Sigue desconectado.
+- [ ] Validar precios en vivo y distinguir demo y real en cada canal antes de activar.
 
 ### Sprint 3 · Asistente proactivo · Propuesta
 
