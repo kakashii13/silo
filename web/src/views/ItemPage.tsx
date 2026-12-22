@@ -11,7 +11,6 @@ import {
   FileText,
   Image as ImageIcon,
   Link as LinkIcon,
-  ListTree,
   Lock,
   Mic,
   Paperclip,
@@ -22,16 +21,20 @@ import {
   ThumbsUp,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Markdown } from '../components/Markdown';
+import { LoadError } from '../components/LoadState';
 import { RelatedPanel } from '../components/RelatedPanel';
+import { SiloAskButton } from '../components/SiloPanel';
 import { useToast } from '../components/Toast';
-import { Badge, Button, cx, ErrorBox, Field, IconButton, KIND_ICONS, Loading, SCOPE_ICONS, Segmented } from '../components/ui';
+import { Badge, Button, cx, Field, IconButton, Loading, Segmented } from '../components/ui';
 import { api, patchItem } from '../lib/api';
 import { useApp } from '../lib/app';
+import { checklistOf, itemContext } from '../lib/contextos';
 import { formatWhen, KIND_LABELS, PRIORITY_LABELS, SCOPE_LABELS, splitList, STATUS_LABELS, toLocalInput } from '../lib/format';
 import { extractMarkdownHeadings, safeHref, toggleMarkdownCheckbox } from '../lib/markdown';
-import { goBack } from '../lib/router';
+import { goBack, projectHref } from '../lib/router';
+import { useSiloContext } from '../lib/silo';
 import type { Attachment, Item, ItemDetail, ItemPatch, ItemStatus } from '../lib/types';
 
 type Mode = 'read' | 'edit' | 'split';
@@ -51,7 +54,7 @@ type Draft = { title: string; summary: string; body: string };
 const draftOf = (item: Item): Draft => ({ title: item.title, summary: item.summary ?? '', body: item.body_md ?? '' });
 
 export function ItemPage({ id }: { id: string }) {
-  const { bump, projectName } = useApp();
+  const { bump, projectById, scope } = useApp();
   const { toast, toastError } = useToast();
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,15 +78,18 @@ export function ItemPage({ id }: { id: string }) {
     }
   }, [id]);
 
+  const syncDraft = (fresh: Item) => {
+    savedRef.current = draftOf(fresh);
+    setDraft(savedRef.current);
+  };
+
   useEffect(() => {
     setDetail(null);
     setMode('read');
     setPanelOpen(false);
     void load().then((d) => {
       if (!d) return;
-      const dr = draftOf(d.item);
-      savedRef.current = dr;
-      setDraft(dr);
+      syncDraft(d.item);
     });
     window.scrollTo({ top: 0 });
   }, [id, load]);
@@ -217,20 +223,23 @@ export function ItemPage({ id }: { id: string }) {
 
   const headings = useMemo(() => extractMarkdownHeadings(mode === 'read' ? (item?.body_md ?? '') : draft.body), [mode, item?.body_md, draft.body]);
 
+  // Al pasar de un ítem a otro, `detail` es del anterior hasta que carga el nuevo.
+  const own = detail && detail.item.id.toLowerCase() === id.toLowerCase() ? detail : null;
+  const { ask } = useSiloContext(own ? itemContext(own, projectById(own.item.project_id)) : null);
+
   if (error && !detail) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-8">
         <Button variant="ghost" icon={ArrowLeft} onClick={goBack} className="mb-4">
           Volver
         </Button>
-        <ErrorBox>{error}</ErrorBox>
+        <LoadError message={`No se pudo cargar el ítem: ${error}.`} onRetry={() => void load().then((d) => d && syncDraft(d.item))} />
       </div>
     );
   }
   if (!detail || !item) return <div className="mx-auto max-w-3xl px-4"><Loading /></div>;
 
-  const pname = projectName(item.project_id);
-  const KindIcon = KIND_ICONS[item.kind];
+  const project = projectById(item.project_id);
   const gcal = detail.gcalUrl ? safeHref(detail.gcalUrl) : null;
   const done = item.status === 'done' || item.status === 'archived';
   const summary = item.summary && item.summary.trim() !== item.title.trim() ? item.summary : null;
@@ -245,16 +254,30 @@ export function ItemPage({ id }: { id: string }) {
     });
   };
 
+  /** Un enlace que sale de la página pregunta antes de perder lo escrito, igual que Volver. */
+  const keepDraft = (e: MouseEvent) => {
+    if (dirty && !window.confirm('Tenés cambios sin guardar. ¿Salir igual?')) e.preventDefault();
+  };
+  const hasChecklist = checklistOf(item.body_md).length > 0;
+  const canAsk = Boolean(own) && hasChecklist && (scope === 'all' || scope === item.scope);
+
   const readView = (
     <article className="mx-auto w-full max-w-3xl">
-      <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        <Badge icon={KindIcon}>{KIND_LABELS[item.kind]}</Badge>
-        <Badge tone={item.scope} icon={SCOPE_ICONS[item.scope]}>
-          {SCOPE_LABELS[item.scope]}
-        </Badge>
-        {pname ? <Badge>{pname}</Badge> : null}
-        {item.priority !== 'normal' ? <Badge tone={item.priority === 'high' ? 'danger' : 'neutral'}>Prioridad {PRIORITY_LABELS[item.priority].toLowerCase()}</Badge> : null}
+      <p className="silo-eyebrow">
+        {SCOPE_LABELS[item.scope]} / {KIND_LABELS[item.kind]}
+        {project ? (
+          <>
+            {' / '}
+            <a href={projectHref(project.slug)} onClick={keepDraft} className="hover:underline">
+              {project.name}
+            </a>
+          </>
+        ) : null}
+      </p>
+      <h1 className="silo-title md:text-[2rem]">{item.title}</h1>
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <Badge tone={item.status === 'needs_review' ? 'warn' : item.status === 'done' ? 'ok' : 'neutral'}>{STATUS_LABELS[item.status]}</Badge>
+        {item.priority !== 'normal' ? <Badge tone={item.priority === 'high' ? 'danger' : 'neutral'}>Prioridad {PRIORITY_LABELS[item.priority].toLowerCase()}</Badge> : null}
         {item.due_at ? <Badge tone={new Date(item.due_at).getTime() < Date.now() && !done ? 'danger' : 'accent'}>Vence {formatWhen(item.due_at)}</Badge> : null}
         {detail.isPrivate ? (
           <Badge icon={Lock} title="No se envía a IA externa">
@@ -262,8 +285,7 @@ export function ItemPage({ id }: { id: string }) {
           </Badge>
         ) : null}
       </div>
-      <h1 className="text-[1.75rem] leading-tight font-semibold tracking-[-0.02em] text-fg md:text-[2rem]">{item.title}</h1>
-      {summary ? <div className="mt-5 rounded-xl border border-line bg-surface-2 px-4 py-3 text-[0.95rem] leading-relaxed text-fg-2">{summary}</div> : null}
+      {summary ? <p className="mt-5 text-[1rem] leading-relaxed break-words whitespace-pre-line text-fg-2">{summary}</p> : null}
       <div className="mt-7">
         {item.body_md?.trim() ? (
           <Markdown source={item.body_md} onToggleCheckbox={toggleCheckbox} />
@@ -274,6 +296,11 @@ export function ItemPage({ id }: { id: string }) {
           </button>
         )}
       </div>
+      {canAsk ? (
+        <div className="mt-7">
+          <SiloAskButton onAsk={() => ask('pendiente')}>¿Qué queda pendiente?</SiloAskButton>
+        </div>
+      ) : null}
       {dirty ? <p className="mt-6 text-[0.8rem] text-warn">Tenés cambios sin guardar en el editor.</p> : null}
     </article>
   );
@@ -319,13 +346,26 @@ export function ItemPage({ id }: { id: string }) {
 
   const showToc = headings.length >= 3;
   const panel = (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-7">
+      {/* En el teléfono estas acciones no entran en la barra superior. */}
+      {gcal || item.status !== 'archived' ? (
+        <div className="flex flex-wrap gap-2 sm:hidden">
+          {gcal ? (
+            <a href={gcal} target="_blank" rel="noopener noreferrer" className="silo-btn silo-btn-secondary silo-btn-sm">
+              <CalendarPlus className="size-4" aria-hidden />
+              Google Calendar
+            </a>
+          ) : null}
+          {item.status !== 'archived' ? (
+            <Button size="sm" variant="danger" icon={Archive} onClick={() => void statusAction('archived', 'Archivado')}>
+              Archivar
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {showToc ? (
         <nav aria-label="Índice">
-          <h3 className="mb-2 flex items-center gap-1.5 text-[0.75rem] font-semibold tracking-wider text-fg-3 uppercase">
-            <ListTree className="size-3.5" aria-hidden />
-            Índice
-          </h3>
+          <h2 className="silo-section-title mb-2">Índice</h2>
           <ul className="flex flex-col border-l border-line">
             {headings.map((h) => (
               <li key={h.id}>
@@ -337,7 +377,7 @@ export function ItemPage({ id }: { id: string }) {
                     window.setTimeout(() => document.getElementById(h.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), mode === 'read' ? 0 : 60);
                     if (!isDesktop) setPanelOpen(false);
                   }}
-                  className={cx('-ml-px block truncate border-l border-transparent py-1 text-[0.83rem] text-fg-2 hover:border-accent hover:text-fg', h.level === 1 ? 'pl-3 font-medium' : h.level === 2 ? 'pl-3' : 'pl-6 text-fg-3')}
+                  className={cx('-ml-px block truncate border-l border-transparent py-1.5 text-[0.83rem] text-fg-2 hover:border-accent hover:text-fg', h.level === 1 ? 'pl-3 font-medium' : h.level === 2 ? 'pl-3' : 'pl-6 text-fg-3')}
                 >
                   {h.text}
                 </a>
@@ -355,21 +395,11 @@ export function ItemPage({ id }: { id: string }) {
   return (
     <div className="min-h-dvh">
       {/* Barra superior */}
-      <div className="sticky top-0 z-30 border-b border-line bg-canvas/85 backdrop-blur-md">
+      <div className="sticky top-0 z-30 border-b border-line bg-canvas">
         <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-2 px-3 md:px-5">
           <Button variant="ghost" size="sm" icon={ArrowLeft} onClick={back} title="Volver (Esc)">
             <span className="hidden sm:inline">Volver</span>
           </Button>
-          <div className="hidden min-w-0 items-center gap-1.5 text-[0.82rem] text-fg-3 md:flex">
-            <KindIcon className="size-3.5 shrink-0" aria-hidden />
-            <span>{KIND_LABELS[item.kind]}</span>
-            {pname ? (
-              <>
-                <span aria-hidden>/</span>
-                <span className="truncate">{pname}</span>
-              </>
-            ) : null}
-          </div>
           <div className="mx-auto">
             <Segmented<Mode>
               label="Modo"
@@ -407,12 +437,12 @@ export function ItemPage({ id }: { id: string }) {
               </Button>
             )}
             {gcal ? (
-              <a href={gcal} target="_blank" rel="noopener noreferrer" title="Agregar a Google Calendar" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[0.82rem] font-medium text-fg-2 hover:bg-hover hover:text-fg">
+              <a href={gcal} target="_blank" rel="noopener noreferrer" title="Agregar a Google Calendar" className="silo-btn silo-btn-ghost silo-btn-sm max-sm:hidden">
                 <CalendarPlus className="size-4" aria-hidden />
                 <span className="hidden lg:inline">GCal</span>
               </a>
             ) : null}
-            {item.status !== 'archived' ? <IconButton icon={Archive} label="Archivar" onClick={() => void statusAction('archived', 'Archivado')} className="hover:text-danger" /> : null}
+            {item.status !== 'archived' ? <IconButton icon={Archive} label="Archivar" onClick={() => void statusAction('archived', 'Archivado')} className="hover:text-danger max-sm:hidden" /> : null}
             <IconButton icon={PanelRight} label="Propiedades" active={panelOpen} onClick={() => setPanelOpen((v) => !v)} className="lg:hidden" aria-expanded={panelOpen} />
           </div>
         </div>
@@ -425,9 +455,9 @@ export function ItemPage({ id }: { id: string }) {
           {mode === 'split' ? (
             <div className="grid grid-cols-2 gap-6">
               {editor}
-              <div className="min-w-0 rounded-xl border border-line bg-surface/40 px-6 py-5">
-                <div className="mb-4 text-[0.72rem] font-semibold tracking-wider text-fg-3 uppercase">Vista previa</div>
-                <h1 className="mb-5 text-[1.5rem] font-semibold tracking-[-0.02em]">{draft.title || 'Sin título'}</h1>
+              <div className="min-w-0 rounded-2xl border border-line bg-surface px-6 py-5">
+                <p className="silo-eyebrow mb-4">Vista previa</p>
+                <h1 className="silo-title mb-5">{draft.title || 'Sin título'}</h1>
                 {draft.body.trim() ? <Markdown source={draft.body} /> : <p className="text-sm text-fg-3">Escribí algo a la izquierda para ver la vista previa.</p>}
               </div>
             </div>
@@ -436,7 +466,7 @@ export function ItemPage({ id }: { id: string }) {
 
         {/* Panel lateral: sticky en desktop, deslizable en móvil/tablet */}
         {isDesktop ? (
-          <aside className="sticky top-20 max-h-[calc(100dvh-6rem)] self-start overflow-y-auto pr-1" aria-label="Propiedades">
+          <aside className="sticky top-20 max-h-[calc(100dvh-6rem)] self-start overflow-y-auto pr-1 pb-20" aria-label="Propiedades">
             {panel}
           </aside>
         ) : panelOpen ? (
@@ -461,7 +491,7 @@ export function ItemPage({ id }: { id: string }) {
 function PanelSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h3 className="mb-2.5 text-[0.75rem] font-semibold tracking-wider text-fg-3 uppercase">{title}</h3>
+      <h2 className="silo-section-title mb-2.5">{title}</h2>
       {children}
     </section>
   );

@@ -22,8 +22,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, qs } from '../lib/api';
 import { useApp } from '../lib/app';
 import { formatWhen, KIND_LABELS, SCOPE_LABELS, truncate } from '../lib/format';
-import { accessesFor, DESTINATIONS, shortcutOf, titleOf, VIEWS } from '../lib/navigation';
-import { go, openItem, projectHref, type ViewKey } from '../lib/router';
+import { allViews, shortcutOf, titleOf, VIEWS } from '../lib/navigation';
+import { go, openItem, projectHref } from '../lib/router';
 import type { Item, ItemsPage, Scope, ScopeFilter } from '../lib/types';
 import { requestSearch } from '../views/Buscar';
 import { useToast } from './Toast';
@@ -145,8 +145,7 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
       scopeCmd('work', 'Trabajo', Briefcase),
       scopeCmd('personal', 'Personal', Home),
     );
-    const views: ViewKey[] = [...DESTINATIONS, ...accessesFor(app.scope), 'revisar', 'semanal', 'mapa', 'buscar'];
-    for (const key of views) {
+    for (const key of allViews(app.scope)) {
       const hint = shortcutOf(key);
       out.push({ id: `view-${key}`, group: 'Vistas', icon: VIEWS[key].icon, label: titleOf(key), ...(hint ? { hint } : {}), keywords: `ir a vista ${key} ${VIEWS[key].label}`, run: () => go(`#${key}`) });
     }
@@ -209,10 +208,19 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
     inputRef.current?.focus();
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const onWindowKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onWindowKey, true);
     return () => {
       document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onWindowKey, true);
     };
-  }, []);
+  }, [onClose]);
 
   const runAt = (index: number) => {
     const cmd = visible[index];
@@ -248,9 +256,9 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
   const activeId = visible[active] ? `cmd-${visible[active]!.id}` : undefined;
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-start justify-center px-3 pt-[12vh] md:pt-[14vh]" data-modal-open data-testid="command-palette">
+    <div className="fixed inset-0 z-[80] flex items-start justify-center px-3 pt-[8vh] md:pt-[14vh]" data-modal-open data-testid="command-palette">
       <button type="button" aria-label="Cerrar paleta" tabIndex={-1} className="absolute inset-0 bg-black/45 backdrop-blur-[2px]" onClick={onClose} data-testid="palette-backdrop" />
-      <div role="dialog" aria-modal="true" aria-label="Paleta de comandos" className="relative flex max-h-[min(70vh,560px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop" onKeyDown={onKeyDown}>
+      <div role="dialog" aria-modal="true" aria-label="Paleta de comandos" className="relative flex max-h-[min(82dvh,560px)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-pop" onKeyDown={onKeyDown}>
         <div className="flex items-center gap-2.5 border-b border-line px-4">
           <Search className="size-[18px] shrink-0 text-fg-3" aria-hidden />
           <input
@@ -261,11 +269,12 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
             aria-controls="cmd-list"
             aria-activedescendant={activeId}
             aria-autocomplete="list"
+            aria-label="Buscar ítems, proyectos, vistas o acciones"
             autoComplete="off"
             spellCheck={false}
             maxLength={200}
             placeholder="Buscar ítems, proyectos, vistas o acciones…"
-            className="h-13 min-w-0 flex-1 bg-transparent py-3.5 text-[1rem] text-fg outline-none placeholder:text-fg-3"
+            className="h-13 min-w-0 flex-1 bg-transparent py-3.5 text-[16px] text-fg outline-none placeholder:text-fg-3 sm:text-[1rem]"
             value={q}
             onChange={(e) => {
               setQ(e.target.value);
@@ -293,7 +302,7 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
                   data-cmd-id={cmd.id}
                   onMouseMove={() => index !== active && setActive(index)}
                   onClick={() => runAt(index)}
-                  className={cx('flex h-10 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-[0.9rem]', index === active ? 'bg-hover text-fg' : 'text-fg-2')}
+                  className={cx('flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-[0.9rem] sm:min-h-10', index === active ? 'bg-hover text-fg' : 'text-fg-2')}
                 >
                   {cmd.dot ? <span className={cx('size-2 shrink-0 rounded-full', cmd.dot === 'work' ? 'bg-work' : 'bg-personal')} aria-hidden /> : null}
                   <Icon className={cx('size-4 shrink-0', index === active ? 'text-accent' : 'text-fg-3')} aria-hidden />

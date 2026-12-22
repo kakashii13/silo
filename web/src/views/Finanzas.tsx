@@ -1,5 +1,6 @@
 // Vista personal de Finanzas (#finanzas).
 // 5 pestañas: Resumen, Movimientos, Tarjetas y Cuotas, Inversiones, Cuentas/Fijos/Importar.
+import { CAJA, Caja } from '../components/Caja';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -22,11 +23,15 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { GastoPanel } from '../components/GastoPanel';
+import { SiloAskButton } from '../components/SiloPanel';
 import { AnswerFeedback } from '../components/AnswerFeedback';
 import { Markdown } from '../components/Markdown';
-import { Badge, Button, cx, Empty, ErrorBox, Loading, SectionHead, Segmented } from '../components/ui';
+import { Badge, Button, cx, Empty, ErrorBox, Field, IconButton, Loading, Meter, monthLabel, Notice, PageHeader, PeriodPicker, Row, SectionHead, Segmented, shiftMonth, type Tone } from '../components/ui';
 import { api, qs } from '../lib/api';
 import { useApp, useAsync } from '../lib/app';
+import { buildSpending, carteraContext, cuentasContext, cuotasContext, fmtArs, fmtMoney, fmtUsd, gastosContext, isUsdCur, loadMonthExpenses, type ExpensePair, type SpendingResult } from '../lib/finanzas';
+import { useSiloContext } from '../lib/silo';
 import type {
   FinanzasAccount,
   FinanzasAccountKind,
@@ -58,47 +63,19 @@ import type {
 } from '../lib/types';
 
 type Tab = 'resumen' | 'asistente' | 'movimientos' | 'tarjetas' | 'inversiones' | 'cuentas';
+const TAB_TITLES: Record<Tab, string> = {
+  resumen: 'Gastos del mes',
+  asistente: 'Consultas y diagnóstico',
+  movimientos: 'Movimientos',
+  tarjetas: 'Tarjetas y cuotas',
+  inversiones: 'Inversiones',
+  cuentas: 'Cuentas y ajustes',
+};
 
-const ARS_FMT = new Intl.NumberFormat('es-AR', {
-  style: 'currency',
-  currency: 'ARS',
-  maximumFractionDigits: 0,
-});
-const ARS_DEC_FMT = new Intl.NumberFormat('es-AR', {
-  style: 'currency',
-  currency: 'ARS',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-const USD_FMT = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-function fmtArs(n: number | null | undefined, dec = false): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-  return (dec ? ARS_DEC_FMT : ARS_FMT).format(n);
-}
-
-function fmtUsd(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-  return USD_FMT.format(n);
-}
-
-function fmtMoney(amount: number, currency: string): string {
-  const c = currency.toUpperCase();
-  if (c === 'USD' || c === 'USDT' || c === 'USDC' || c === 'DAI') {
-    return `${USD_FMT.format(amount)}${c !== 'USD' ? ` ${c}` : ''}`;
-  }
-  return fmtArs(amount, true);
-}
-
-function isUsdCur(currency: string): boolean {
-  const c = currency.toUpperCase();
-  return c === 'USD' || c === 'USDT' || c === 'USDC' || c === 'DAI';
-}
+const fetchExpenses = (month: string) =>
+  loadMonthExpenses(month, (limit, offset) =>
+    api<{ transactions: FinanzasTransaction[]; has_more?: boolean }>(`/finanzas/transactions${qs({ scope: 'personal', month, kind: 'expense', limit, offset: offset || undefined })}`),
+  );
 
 function arsToUsd(ars: number, usdRate: number): number {
   return usdRate > 0 ? ars / usdRate : 0;
@@ -153,10 +130,6 @@ const TX_STATUS_LABEL: Record<FinanzasTxStatus, string> = {
   reconciled: 'Conciliado',
 };
 
-const inputCls =
-  'h-9 rounded-xl border border-line bg-surface-2 px-3 text-sm text-fg outline-none focus:border-accent placeholder:text-fg-3';
-const labelCls = 'block text-[0.75rem] font-medium text-fg-2 mb-1';
-
 export function Finanzas() {
   const { scope, setScope } = useApp();
   const [tab, setTab] = useState<Tab>('resumen');
@@ -178,6 +151,40 @@ export function Finanzas() {
     [isWorkScope, month, data?.recent_transactions.length, data?.recurring_rules.length, data?.positions.length],
   );
 
+  // useAsync conserva lo anterior mientras recarga: solo vale lo que corresponde al mes elegido.
+  const current = !isWorkScope && !error && data?.month === month ? data : null;
+  const insights = insightsAsync.data?.month === month ? insightsAsync.data : null;
+  const pairAsync = useAsync<ExpensePair | null>(async () => {
+    if (!current) return null;
+    const [now, previous] = await Promise.all([fetchExpenses(month), fetchExpenses(shiftMonth(month, -1))]);
+    return { current: now, previous };
+  }, [current]);
+  const [chosen, setChosen] = useState<string | null>(null);
+  // Si la categoría deja de existir (se recategorizó todo), se vuelve al total.
+  const category = tab === 'resumen' && current?.categories.some((c) => c.category === chosen) ? chosen : null;
+  const today = todayIso();
+  const pair = pairAsync.data;
+  const built = useMemo<SpendingResult | null>(
+    () => (current && pair && pair.current.month === current.month ? buildSpending(current, pair, category, today) : null),
+    [current, pair, category, today],
+  );
+  // Tras un cambio, el resumen llega antes que el detalle: esa diferencia no es un error.
+  const spending = built && !built.ok && pairAsync.loading ? null : built;
+  const context = !current
+    ? null
+    : tab === 'tarjetas'
+      ? cuotasContext(current, today)
+      : tab === 'inversiones'
+        ? carteraContext(current)
+        : tab === 'cuentas'
+          ? cuentasContext(current)
+          : gastosContext(current, spending?.ok ? spending.value : null, category, today);
+  const { ask } = useSiloContext(context);
+  const pickMonth = (next: string) => {
+    setChosen(null);
+    setMonth(next);
+  };
+
   const notify = (msg: string) => {
     setActionError(null);
     setActionMsg(msg);
@@ -189,18 +196,12 @@ export function Finanzas() {
 
   if (isWorkScope) {
     return (
-      <div className="silo-card mx-auto max-w-lg rounded-2xl p-6 text-center">
-        <ShieldAlert className="mx-auto mb-3 size-8 text-warn" aria-hidden />
-        <h2 className="text-base font-semibold">Finanzas está aislado del ámbito laboral</h2>
-        <p className="mt-1 text-sm text-fg-2">
-          Tus cuentas, tarjetas, movimientos e inversiones solo son visibles en el ámbito personal.
-        </p>
-        <div className="mt-4 flex justify-center">
-          <Button variant="primary" onClick={() => setScope('personal')}>
-            Cambiar a Personal
-          </Button>
-        </div>
-      </div>
+      <Empty icon={ShieldAlert} title="Finanzas está aislado del ámbito laboral">
+        <p className="mb-3">Tus cuentas, tarjetas, movimientos e inversiones solo son visibles en el ámbito personal.</p>
+        <Button variant="primary" onClick={() => setScope('personal')}>
+          Cambiar a Personal
+        </Button>
+      </Empty>
     );
   }
 
@@ -247,43 +248,33 @@ export function Finanzas() {
 
   return (
     <div className="space-y-5">
-      {/* Barra superior: selector de mes y pestañas */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented<Tab>
-          label="Secciones de Finanzas"
-          size="sm"
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: 'resumen', label: 'Resumen' },
-            { value: 'asistente', label: 'Asistente IA' },
-            { value: 'movimientos', label: 'Movimientos' },
-            { value: 'tarjetas', label: 'Tarjetas y Cuotas' },
-            { value: 'inversiones', label: 'Inversiones' },
-            { value: 'cuentas', label: 'Cuentas e Importar' },
-          ]}
-        />
-        <div className="flex items-center gap-2">
-          <input
-            type="month"
-            aria-label="Mes"
-            value={month}
-            onChange={(e) => setMonth(e.target.value || currentMonth())}
-            className={cx(inputCls, 'h-8 text-[0.82rem]')}
-          />
-          <Button size="sm" icon={RefreshCw} onClick={reload} loading={loading}>
-            Actualizar
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Personal / Espacios"
+        title={TAB_TITLES[tab]}
+        actions={
+          <>
+            <PeriodPicker value={month} onChange={pickMonth} jump label="Mes" />
+            <IconButton icon={RefreshCw} label="Actualizar" onClick={reload} disabled={loading} />
+          </>
+        }
+      />
+      <Segmented<Tab>
+        label="Secciones de Finanzas"
+        size="sm"
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'resumen', label: 'Resumen' },
+          { value: 'movimientos', label: 'Movimientos' },
+          { value: 'tarjetas', label: 'Tarjetas y cuotas' },
+          { value: 'inversiones', label: 'Inversiones' },
+          { value: 'cuentas', label: 'Cuentas y ajustes' },
+          { value: 'asistente', label: 'Consultas con IA' },
+        ]}
+      />
 
       {actionError ? <ErrorBox>{actionError}</ErrorBox> : null}
-      {actionMsg ? (
-        <div className="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent/10 px-3.5 py-2.5 text-sm text-accent">
-          <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-          <span>{actionMsg}</span>
-        </div>
-      ) : null}
+      {actionMsg ? <Notice icon={CheckCircle2}>{actionMsg}</Notice> : null}
 
       {loading && !data ? (
         <Loading label="Cargando finanzas…" />
@@ -299,21 +290,31 @@ export function Finanzas() {
       ) : data ? (
         <>
           {tab === 'resumen' ? (
+            !current ? (
+              <Loading label="Cargando el mes…" />
+            ) : (
             <ResumenTab
-              data={data}
-              insights={insightsAsync.data ?? null}
+              data={current}
+              insights={insights}
+              spending={spending}
+              spendingError={pairAsync.error !== null && !pairAsync.loading}
+              category={category}
+              onCategory={setChosen}
+              today={today}
+              onAsk={ask}
               busy={busy}
               refreshingMarket={refreshingMarket}
               onRefreshMarket={refreshMarket}
               onSeed={seedDefaults}
               onGoTab={setTab}
             />
+            )
           ) : null}
           {tab === 'asistente' ? (
             <AsistenteIaTab
               data={data}
               month={month}
-              insights={insightsAsync.data ?? null}
+              insights={insights}
               insightsLoading={insightsAsync.loading}
               reloadAll={() => {
                 reload();
@@ -353,9 +354,17 @@ export function Finanzas() {
 // Tab 1: Resumen
 // ---------------------------------------------------------------------------
 
+const CATEGORY_TONES: Tone[] = ['accent', 'amber', 'violet', 'neutral'];
+
 function ResumenTab({
   data,
   insights,
+  spending,
+  spendingError,
+  category,
+  onCategory,
+  today,
+  onAsk,
   busy,
   refreshingMarket,
   onRefreshMarket,
@@ -364,6 +373,12 @@ function ResumenTab({
 }: {
   data: FinanzasOverview;
   insights: FinanzasInsights | null;
+  spending: SpendingResult | null;
+  spendingError: boolean;
+  category: string | null;
+  onCategory: (c: string | null) => void;
+  today: string;
+  onAsk: (id: string) => void;
   busy: boolean;
   refreshingMarket: boolean;
   onRefreshMarket: () => void;
@@ -371,193 +386,158 @@ function ResumenTab({
   onGoTab: (t: Tab) => void;
 }) {
   const emptySetup = data.accounts.length === 0 && data.cards.length === 0 && data.positions.length === 0;
-  const maxCat = Math.max(1, ...data.categories.map((c) => Math.max(c.spent_ars, c.budget_ars ?? 0)));
+  const total = data.kpis.expense_month_ars;
+  const amount = category === null ? total : (data.categories.find((c) => c.category === category)?.spent_ars ?? 0);
+  const label = monthLabel(data.month, today.slice(0, 4));
+  const personal = data.personal_summary;
+  const target = personal.savings_target;
+  const pending = data.pending_summary;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {emptySetup ? (
-        <div className="silo-card flex flex-col items-start justify-between gap-4 rounded-2xl p-5 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <Sparkles className="size-4 text-accent" aria-hidden />
-              Configuración inicial rápida
-            </h2>
-            <p className="mt-1 text-sm text-fg-2">
-              Creá en un clic tus cuentas base (ICBC, Mercado Pago, Balanz, Bull Market, Binance) y la tarjeta Visa ICBC.
-            </p>
-          </div>
+        <Caja title="Configuración inicial rápida">
+          <p className="mb-3 text-sm text-fg-2">
+            Creá en un clic tus cuentas base (ICBC, Mercado Pago, Balanz, Bull Market, Binance) y la tarjeta Visa ICBC.
+          </p>
           <Button variant="primary" icon={Plus} onClick={onSeed} loading={busy}>
             Crear plantilla inicial
           </Button>
-        </div>
+        </Caja>
       ) : null}
 
-      {/* KPIs principales (doble cotización ARS / USD) + Patrimonio bruto vs neto y deuda */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-fg-3">
-        <span>
-          Corte histórico: <strong className="text-fg-2 tabular-nums">{data.cutoff_date}</strong> · Solo movimientos confirmados/conciliados
-        </span>
-        {data.pending_summary.month_count > 0 || data.pending_summary.count > 0 ? (
-          <button
-            type="button"
-            onClick={() => onGoTab('movimientos')}
-            className="inline-flex items-center gap-1 rounded-full border border-warn/40 bg-warn/10 px-2.5 py-0.5 text-warn hover:bg-warn/15"
-          >
-            {data.pending_summary.month_count} pendiente(s) en el mes · {data.pending_summary.count} total (separados)
+      <div>
+        <GastoPanel
+          title={`${label} · ${category ?? 'Todos los gastos'} · ARS`}
+          amount={fmtArs(amount)}
+          result={spending}
+          failed={spendingError}
+          year={today.slice(0, 4)}
+        />
+        <p className="mt-2 text-xs text-fg-3">
+          Solo movimientos confirmados o conciliados hasta el <span className="tabular-nums">{data.cutoff_date}</span>.
+          {category === null ? ` Ingresos ${fmtArs(data.kpis.income_month_ars)} · Neto ${fmtArs(data.kpis.net_month_ars)}.` : ''}
+        </p>
+        {pending.count > 0 ? (
+          <button type="button" onClick={() => onGoTab('movimientos')} className="mt-1 min-h-9 text-left text-xs text-warn underline underline-offset-2">
+            {pending.month_count} {pending.month_count === 1 ? 'pendiente' : 'pendientes'} en el mes (gastos {fmtArs(pending.month_expense_ars)}, ingresos {fmtArs(pending.month_income_ars)}) y {pending.count} en total, fuera de estos importes
           </button>
         ) : null}
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <KpiCard
-          label="Disponible en cuentas"
-          value={fmtArs(data.kpis.available_ars)}
-          sub={`≈ ${fmtUsd(data.kpis.available_usd)}${data.kpis.mp_reserve_ars > 0 ? ` · Reserva MP ${fmtArs(data.kpis.mp_reserve_ars)}` : ` · TC $${data.settings.usd_rate}`}`}
-          icon={Wallet}
-        />
-        <KpiCard
-          label="Gastado en el mes"
-          value={fmtArs(data.kpis.expense_month_ars)}
-          sub={`≈ ${fmtUsd(arsToUsd(data.kpis.expense_month_ars, data.settings.usd_rate))} · Ingresos ${fmtArs(data.kpis.income_month_ars)}`}
-          icon={ArrowUpRight}
-          tone={data.kpis.net_month_ars >= 0 ? 'accent' : 'danger'}
-        />
-        <KpiCard
-          label="Patrimonio bruto"
-          value={fmtUsd(data.kpis.gross_worth_usd)}
-          sub={`≈ ${fmtArs(data.kpis.gross_worth_ars)} · Invers. ${fmtUsd(data.kpis.investments_total_usd)}`}
-          icon={TrendingUp}
-        />
-        <KpiCard
-          label="Deuda total"
-          value={fmtArs(data.kpis.debt_total_ars)}
-          sub={`≈ ${fmtUsd(data.kpis.debt_total_usd)} · Tarj. ${fmtArs(data.debt_breakdown.card_unpaid_month_ars)} · Cuotas ${fmtArs(data.debt_breakdown.future_installments_ars)}`}
-          icon={CreditCard}
-          tone={data.kpis.debt_total_ars > 0 ? 'danger' : undefined}
-        />
-        <KpiCard
-          label="Patrimonio neto"
-          value={fmtUsd(data.kpis.net_worth_usd)}
-          sub={`≈ ${fmtArs(data.kpis.net_worth_ars)} (bruto − deuda)`}
-          icon={TrendingUp}
-          tone={data.kpis.net_worth_ars >= 0 ? 'accent' : 'danger'}
-        />
-      </div>
-
-      {/* Ajustes personales del mes (objetivo ahorro, alquiler confirmado, socios, reserva MP) */}
-      <section className="silo-card rounded-2xl p-4">
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-sm font-semibold">Ajustes personales ({data.month})</div>
-          <Button size="sm" variant="ghost" onClick={() => onGoTab('cuentas')}>
-            Configurar ajustes
+      <section>
+        <SectionHead title="Por categoría" count={data.categories.length}>
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => onGoTab('cuentas')}>
+            Presupuestos
           </Button>
-        </div>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-fg-3">Objetivo ahorro sueldo</span>
-              <Badge
-                tone={
-                  data.personal_summary.savings_target.status === 'below'
-                    ? 'warn'
-                    : 'ok'
-                }
-              >
-                {data.personal_summary.savings_target.status === 'above'
-                  ? 'Superado'
-                  : data.personal_summary.savings_target.status === 'on_target'
-                    ? 'En objetivo'
-                    : 'Por debajo'}
-              </Badge>
-            </div>
-            <div className="mt-1 text-sm font-semibold tabular-nums">
-              {fmtArs(data.personal_summary.savings_target.current_net_ars)}
-            </div>
-            <div className="text-[0.72rem] text-fg-3 tabular-nums">
-              Meta {fmtArs(data.personal_summary.savings_target.min_ars)} – {fmtArs(data.personal_summary.savings_target.max_ars)}
-              {data.personal_summary.savings_target.gap_to_min_ars > 0
-                ? ` · Faltan ${fmtArs(data.personal_summary.savings_target.gap_to_min_ars)}`
-                : ''}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <div className="text-fg-3">Alquiler (extracciones confirmadas)</div>
-            <div className="mt-1 text-sm font-semibold tabular-nums">
-              {fmtArs(data.personal_summary.rent_confirmed_month_ars)}
-            </div>
-            <div className="text-[0.72rem] text-fg-3">
-              {data.personal_summary.rent_confirmed_count} extracción(es) confirmada(s) · No aplica a futuras
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-fg-3">Reparto socios</span>
-              <Badge tone="neutral">
-                -{data.personal_summary.partner_split.fee_pct}% · {data.personal_summary.partner_split.share_pct}%
-              </Badge>
-            </div>
-            <div className="mt-1 text-sm font-semibold tabular-nums">
-              {data.personal_summary.partner_split.tx_count > 0
-                ? fmtArs(data.personal_summary.partner_split.user_share_ars)
-                : 'Sin mov. marcados'}
-            </div>
-            <div className="text-[0.72rem] text-fg-3 tabular-nums">
-              {data.personal_summary.partner_split.tx_count > 0
-                ? `Bruto ${fmtArs(data.personal_summary.partner_split.gross_received_ars)} · Desc. ${fmtArs(data.personal_summary.partner_split.fee_deducted_ars)} · Resto c/u`
-                : 'Marcá movimientos en Movimientos'}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-line bg-surface-2/40 p-3">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-fg-3">{data.personal_summary.mp_reserve.label}</span>
-              {data.personal_summary.mp_reserve.double_count_prevented ? (
-                <Badge tone="ok">Sin doble conteo</Badge>
-              ) : (
-                <Badge tone="neutral">{data.personal_summary.mp_reserve.mode}</Badge>
-              )}
-            </div>
-            <div className="mt-1 text-sm font-semibold tabular-nums">
-              {fmtArs(data.personal_summary.mp_reserve.amount_ars)}
-            </div>
-            <div className="text-[0.72rem] text-fg-3">
-              {data.personal_summary.mp_reserve.mode === 'disabled'
-                ? 'No configurada'
-                : `${data.personal_summary.mp_reserve.include_in_available ? 'En disponible' : 'Fuera de disponible'} · ${data.personal_summary.mp_reserve.include_in_net_worth ? 'En patrimonio' : 'Fuera de patrimonio'}`}
-            </div>
-          </div>
+        </SectionHead>
+        {data.categories.length === 0 ? (
+          <Empty icon={Wallet} title="Sin gastos este mes">Registrá un gasto o importá un resumen para ver el desglose.</Empty>
+        ) : (
+          <ul className="silo-list">
+            {data.categories.map((cat, i) => {
+              const budgeted = cat.budget_ars !== null && cat.budget_ars > 0;
+              return (
+                <li key={cat.category}>
+                  <Row
+                    icon={Wallet}
+                    tone={cat.over_budget ? 'danger' : CATEGORY_TONES[i % CATEGORY_TONES.length]}
+                    title={cat.category}
+                    trailing={fmtArs(cat.spent_ars)}
+                    selected={cat.category === category}
+                    onClick={() => onCategory(cat.category === category ? null : cat.category)}
+                    meta={
+                      cat.budget_ars !== null ? (
+                        <span className={cx(cat.over_budget && 'font-medium text-danger')}>
+                          {cat.over_budget ? 'Presupuesto superado' : 'Presupuesto'} · {fmtArs(cat.budget_ars)}
+                          {cat.pct !== null ? ` (${cat.pct} %)` : ''}
+                        </span>
+                      ) : null
+                    }
+                  >
+                    <Meter
+                      className="mt-1.5"
+                      tone={cat.over_budget ? 'danger' : 'accent'}
+                      label={budgeted ? `Presupuesto usado en ${cat.category}` : `Parte de ${cat.category} en el total`}
+                      value={cat.spent_ars}
+                      max={budgeted ? cat.budget_ars! : total}
+                    />
+                  </Row>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          {data.month <= today.slice(0, 7) ? (
+            <SiloAskButton onAsk={() => onAsk('variacion')}>{category === null ? '¿Gasté más que el mes anterior?' : `¿Gasté más en ${category}?`}</SiloAskButton>
+          ) : null}
+          {category !== null ? (
+            <Button onClick={() => onCategory(null)}>Ver el total</Button>
+          ) : null}
         </div>
       </section>
 
-      {/* Pendientes separados */}
-      {data.pending_summary.month_count > 0 ? (
-        <section className="silo-card rounded-2xl border border-warn/30 p-4">
-          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-warn">
-              Movimientos pendientes del mes ({data.pending_summary.month_count}) — separados de saldos y gastos confirmados
-            </span>
-            <span className="tabular-nums text-fg-2">
-              Gastos pend.: {fmtArs(data.pending_summary.month_expense_ars)} · Ingresos pend.: {fmtArs(data.pending_summary.month_income_ars)}
-            </span>
-          </div>
-        </section>
-      ) : null}
+      <section>
+        <SectionHead title="Patrimonio" />
+        <dl className="silo-list">
+          <Figure label="Disponible en cuentas" value={fmtArs(data.kpis.available_ars)} sub={`≈ ${fmtUsd(data.kpis.available_usd)}${data.kpis.mp_reserve_ars > 0 ? ` · Reserva MP ${fmtArs(data.kpis.mp_reserve_ars)}` : ''} · 1 USD = ${fmtArs(data.settings.usd_rate)}`} />
+          <Figure label="Patrimonio bruto" value={fmtUsd(data.kpis.gross_worth_usd)} sub={`≈ ${fmtArs(data.kpis.gross_worth_ars)} · Inversiones ${fmtUsd(data.kpis.investments_total_usd)}`} />
+          <Figure
+            label="Deuda total"
+            value={fmtArs(data.kpis.debt_total_ars)}
+            danger={data.kpis.debt_total_ars > 0}
+            sub={`≈ ${fmtUsd(data.kpis.debt_total_usd)} · Tarjetas ${fmtArs(data.debt_breakdown.card_unpaid_month_ars)} · Cuotas ${fmtArs(data.debt_breakdown.future_installments_ars)}`}
+          />
+          <Figure label="Patrimonio neto" value={fmtUsd(data.kpis.net_worth_usd)} danger={data.kpis.net_worth_ars < 0} sub={`≈ ${fmtArs(data.kpis.net_worth_ars)} (bruto − deuda)`} />
+        </dl>
+      </section>
 
-      {/* Resumen compacto de alertas proactivas */}
+      <section>
+        <SectionHead title="Ajustes personales">
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => onGoTab('cuentas')}>
+            Configurar
+          </Button>
+        </SectionHead>
+        <dl className="silo-list">
+          <Figure
+            label="Objetivo de ahorro del sueldo"
+            value={fmtArs(target.current_net_ars)}
+            badge={<Badge tone={target.status === 'below' ? 'warn' : 'ok'}>{target.status === 'above' ? 'Superado' : target.status === 'on_target' ? 'En objetivo' : 'Por debajo'}</Badge>}
+            sub={`Meta ${fmtArs(target.min_ars)} – ${fmtArs(target.max_ars)}${target.gap_to_min_ars > 0 ? ` · Faltan ${fmtArs(target.gap_to_min_ars)}` : ''}`}
+          />
+          <Figure label="Alquiler (extracciones confirmadas)" value={fmtArs(personal.rent_confirmed_month_ars)} sub={`${personal.rent_confirmed_count} extracción(es) confirmada(s) · No aplica a futuras`} />
+          <Figure
+            label="Reparto socios"
+            value={personal.partner_split.tx_count > 0 ? fmtArs(personal.partner_split.user_share_ars) : 'Sin mov. marcados'}
+            badge={<Badge tone="neutral">-{personal.partner_split.fee_pct}% · {personal.partner_split.share_pct}%</Badge>}
+            sub={
+              personal.partner_split.tx_count > 0
+                ? `Bruto ${fmtArs(personal.partner_split.gross_received_ars)} · Desc. ${fmtArs(personal.partner_split.fee_deducted_ars)} · Resto c/u`
+                : 'Marcá movimientos en Movimientos'
+            }
+          />
+          <Figure
+            label={personal.mp_reserve.label}
+            value={fmtArs(personal.mp_reserve.amount_ars)}
+            badge={personal.mp_reserve.double_count_prevented ? <Badge tone="ok">Sin doble conteo</Badge> : null}
+            sub={
+              personal.mp_reserve.mode === 'disabled'
+                ? 'No configurada'
+                : `${personal.mp_reserve.include_in_available ? 'En disponible' : 'Fuera de disponible'} · ${personal.mp_reserve.include_in_net_worth ? 'En patrimonio' : 'Fuera de patrimonio'}`
+            }
+          />
+        </dl>
+      </section>
+
       {insights && insights.alerts.length > 0 ? (
-        <section className="silo-card rounded-2xl p-4">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <Sparkles className="size-4 text-accent" aria-hidden />
-              Diagnóstico rápido ({insights.alerts.length})
-            </div>
-            <Button size="sm" variant="ghost" onClick={() => onGoTab('asistente')}>
-              Abrir Asistente IA
+        <section>
+          <SectionHead title="Diagnóstico" count={insights.alerts.length}>
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => onGoTab('asistente')}>
+              Ver todo
             </Button>
-          </div>
-          <div className="grid gap-2 md:grid-cols-2">
+          </SectionHead>
+          <div className="silo-list">
             {insights.alerts.slice(0, 4).map((a) => (
               <AlertCard key={a.id} alert={a} compact />
             ))}
@@ -565,28 +545,11 @@ function ResumenTab({
         </section>
       ) : null}
 
-      {/* Gráficos de evolución histórica (6 meses) y composición de inversiones */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <MonthlyHistoryChart history={data.history ?? []} />
-        <PortfolioBreakdownCard
-          breakdown={data.portfolio_breakdown ?? { by_platform: [], by_asset_type: [] }}
-          totalUsd={data.kpis.investments_total_usd}
-          totalArs={data.kpis.investments_total_ars}
-          refreshing={refreshingMarket}
-          onRefresh={onRefreshMarket}
-        />
-      </div>
-
-      {/* Alertas de posibles duplicados */}
       {data.duplicate_alerts.length > 0 ? (
-        <section className="silo-card rounded-2xl border border-warn/30 p-4">
-          <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-warn">
-            <AlertTriangle className="size-4" aria-hidden />
-            Posibles duplicados detectados ({data.duplicate_alerts.length})
-          </div>
-          <ul className="space-y-1.5 text-xs text-fg-2">
+        <Caja title={`Posibles duplicados (${data.duplicate_alerts.length})`} className="border-warn/40">
+          <ul className="silo-list">
             {data.duplicate_alerts.map((a) => (
-              <li key={`${a.tx_a_id}-${a.tx_b_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2/70 px-3 py-2">
+              <li key={`${a.tx_a_id}-${a.tx_b_id}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-[0.82rem] text-fg-2">
                 <span>
                   <strong className="text-fg">{a.description_a}</strong> ({a.occurred_at_a}) y{' '}
                   <strong className="text-fg">{a.description_b}</strong> ({a.occurred_at_b})
@@ -597,138 +560,81 @@ function ResumenTab({
               </li>
             ))}
           </ul>
-        </section>
+        </Caja>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        {/* Gastos por categoría vs presupuesto */}
-        <section className="silo-card rounded-2xl p-5">
-          <SectionHead title="Categorías del mes">
-            <Button size="sm" variant="ghost" onClick={() => onGoTab('cuentas')}>
-              Presupuestos
-            </Button>
-          </SectionHead>
-          {data.categories.length === 0 ? (
-            <Empty icon={Wallet} title="Sin gastos este mes">Registrá un gasto o importá un resumen para ver el desglose.</Empty>
-          ) : (
-            <div className="space-y-3">
-              {data.categories.map((cat) => {
-                const widthPct = Math.min(100, (cat.spent_ars / maxCat) * 100);
-                const budgetRatio = cat.budget_ars && cat.budget_ars > 0 ? Math.min(100, (cat.spent_ars / cat.budget_ars) * 100) : widthPct;
-                return (
-                  <div key={cat.category} className="space-y-1">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-medium text-fg">{cat.category}</span>
-                      <span className="tabular-nums text-fg-2">
-                        {fmtArs(cat.spent_ars)}
-                        {cat.budget_ars !== null ? (
-                          <span className={cx('ml-1', cat.over_budget ? 'text-danger font-semibold' : 'text-fg-3')}>
-                            / {fmtArs(cat.budget_ars)} ({cat.pct}%)
-                          </span>
-                        ) : null}
-                      </span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-surface-2">
-                      <div
-                        className={cx('h-full rounded-full transition-all', cat.over_budget ? 'bg-danger' : 'bg-accent')}
-                        style={{ width: `${Math.max(2, budgetRatio)}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Proyección de cuotas próximos 3 meses */}
-        <section className="silo-card rounded-2xl p-5">
-          <SectionHead title="Proyección de cuotas (3 meses)">
-            <Button size="sm" variant="ghost" onClick={() => onGoTab('tarjetas')}>
-              Ver tarjetas
-            </Button>
-          </SectionHead>
-          <div className="space-y-2.5">
-            {data.installment_projection.slice(0, 3).map((p) => (
-              <div key={p.month} className="flex items-center justify-between rounded-xl border border-line bg-surface-2/50 px-3.5 py-2.5">
-                <div>
-                  <div className="text-sm font-medium tabular-nums">{p.month}</div>
-                  <div className="text-xs text-fg-3">
-                    {p.count === 0 ? 'Sin cuotas registradas' : `${p.count} cuota(s) proyectada(s)`}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-sm font-semibold tabular-nums">{fmtArs(p.total_ars)}</div>
-                  <div className="text-[0.72rem] text-fg-3 tabular-nums">
-                    ≈ {fmtUsd(arsToUsd(p.total_ars, data.settings.usd_rate))}
-                    {p.total_usd > 0 ? ` · directo ${fmtUsd(p.total_usd)}` : ''}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <MonthlyHistoryChart history={data.history ?? []} />
+        <PortfolioBreakdownCard
+          breakdown={data.portfolio_breakdown ?? { by_platform: [], by_asset_type: [] }}
+          totalUsd={data.kpis.investments_total_usd}
+          totalArs={data.kpis.investments_total_ars}
+          refreshing={refreshingMarket}
+          onRefresh={onRefreshMarket}
+        />
       </div>
 
-      {/* Cuentas resumen */}
+      <section>
+        <SectionHead title="Cuotas de los próximos 3 meses">
+          <Button size="sm" variant="ghost" className="ml-auto" onClick={() => onGoTab('tarjetas')}>
+            Ver tarjetas
+          </Button>
+        </SectionHead>
+        <dl className="silo-list">
+          {data.installment_projection.slice(0, 3).map((p) => (
+            <Figure
+              key={p.month}
+              label={monthLabel(p.month, today.slice(0, 4))}
+              value={fmtArs(p.total_ars)}
+              sub={`${p.count === 0 ? 'Sin cuotas registradas' : `${p.count} cuota(s) proyectada(s)`} · ≈ ${fmtUsd(arsToUsd(p.total_ars, data.settings.usd_rate))}`}
+            />
+          ))}
+        </dl>
+      </section>
+
       {data.accounts.length > 0 ? (
-        <section className="silo-card rounded-2xl p-5">
-          <SectionHead title="Saldos por cuenta" />
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+        <section>
+          <SectionHead title="Saldos por cuenta" count={data.accounts.length} />
+          <ul className="silo-list">
             {data.accounts.map((acc) => (
-              <div key={acc.id} className="rounded-xl border border-line bg-surface-2/40 px-3.5 py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium">{acc.name}</span>
-                  <Badge tone="neutral">{ACCOUNT_KIND_LABEL[acc.kind]}</Badge>
-                </div>
-                <div className="mt-1.5 text-lg font-semibold tabular-nums">{fmtMoney(acc.balance, acc.currency)}</div>
-                <div className="text-[0.72rem] text-fg-3 tabular-nums">
-                  {isUsdCur(acc.currency)
-                    ? `≈ ${fmtArs(acc.balance_ars)}`
-                    : `≈ ${fmtUsd(arsToUsd(acc.balance_ars, data.settings.usd_rate))}`}{' '}
-                  · {acc.institution}
-                </div>
-              </div>
+              <li key={acc.id}>
+                <Row
+                  icon={Landmark}
+                  tone="neutral"
+                  title={acc.name}
+                  meta={`${ACCOUNT_KIND_LABEL[acc.kind]} · ${acc.institution} · ≈ ${isUsdCur(acc.currency) ? fmtArs(acc.balance_ars) : fmtUsd(arsToUsd(acc.balance_ars, data.settings.usd_rate))}`}
+                  trailing={fmtMoney(acc.balance, acc.currency)}
+                />
+              </li>
             ))}
-          </div>
+          </ul>
         </section>
       ) : null}
     </div>
   );
 }
 
-function KpiCard({
-  label,
-  value,
-  sub,
-  icon: Icon,
-  tone,
-}: {
-  label: string;
-  value: string;
-  sub: string;
-  icon: typeof Wallet;
-  tone?: 'accent' | 'danger';
-}) {
+/** Dato con etiqueta y detalle, dentro de un dl. */
+function Figure({ label, value, sub, badge, danger }: { label: string; value: string; sub: string; badge?: React.ReactNode; danger?: boolean }) {
   return (
-    <div className="silo-card rounded-2xl p-4">
-      <div className="flex items-center justify-between gap-2 text-xs text-fg-3">
-        <span>{label}</span>
-        <Icon className={cx('size-4', tone === 'accent' ? 'text-accent' : tone === 'danger' ? 'text-danger' : 'text-fg-3')} aria-hidden />
-      </div>
-      <div className={cx('mt-2 text-xl font-semibold tracking-tight tabular-nums', tone === 'danger' && 'text-danger')}>{value}</div>
-      <div className="mt-1 text-[0.74rem] text-fg-3">{sub}</div>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-3">
+      <dt className="flex flex-wrap items-center gap-2 font-medium">
+        {label}
+        {badge}
+      </dt>
+      <dd className={cx('font-semibold tabular-nums', danger && 'text-danger')}>{value}</dd>
+      <dd className="w-full text-xs text-fg-3 tabular-nums">{sub}</dd>
     </div>
   );
 }
 
 const SLICE_COLORS = [
   'bg-accent',
+  'bg-violet',
+  'bg-amber',
+  'bg-work',
   'bg-fg-2',
-  'bg-sky-500/80',
-  'bg-amber-500/80',
-  'bg-violet-500/75',
-  'bg-fg-3/60',
+  'bg-line-strong',
 ];
 
 function shortMonthLabel(ym: string): string {
@@ -745,7 +651,7 @@ function MonthlyHistoryChart({ history }: { history: FinanzasHistoryPoint[] }) {
   const svgW = Math.max(colW * history.length, 320);
 
   return (
-    <section className="silo-card rounded-2xl p-5">
+    <section className={CAJA}>
       <SectionHead title="Evolución mensual (6 meses)">
         <div className="flex items-center gap-3 text-[0.72rem] text-fg-3">
           <span className="inline-flex items-center gap-1">
@@ -753,7 +659,7 @@ function MonthlyHistoryChart({ history }: { history: FinanzasHistoryPoint[] }) {
             Ingresos
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="size-2 rounded-sm bg-fg-3/50" />
+            <span className="size-2 rounded-sm bg-fg-3" />
             Gastos
           </span>
         </div>
@@ -792,7 +698,7 @@ function MonthlyHistoryChart({ history }: { history: FinanzasHistoryPoint[] }) {
                     width={13}
                     height={expH}
                     rx={3}
-                    className="fill-fg-3/50 transition-all"
+                    className="fill-fg-3 transition-all"
                   />
                   <text
                     x={xCenter}
@@ -827,7 +733,7 @@ function SegmentedPortfolioBar({ slices }: { slices: FinanzasPortfolioSlice[] })
   if (slices.length === 0) return null;
   return (
     <div className="space-y-2">
-      <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-2">
+      <div className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-surface-2">
         {slices.map((s, i) => (
           <div
             key={s.key}
@@ -867,7 +773,7 @@ function PortfolioBreakdownCard({
 }) {
   const hasData = breakdown.by_platform.length > 0;
   return (
-    <section className="silo-card rounded-2xl p-5">
+    <section className={CAJA}>
       <SectionHead title="Composición de inversiones">
         <Button size="sm" icon={RefreshCw} onClick={onRefresh} loading={refreshing}>
           Actualizar cotizaciones
@@ -881,11 +787,11 @@ function PortfolioBreakdownCard({
             Total valuado: <strong className="text-fg">{fmtUsd(totalUsd)}</strong> · <strong className="text-fg">{fmtArs(totalArs)}</strong>
           </div>
           <div className="space-y-1.5">
-            <div className="text-[0.72rem] font-medium text-fg-3 uppercase tracking-wide">Por plataforma</div>
+            <div className="text-[0.78rem] font-medium text-fg-3">Por plataforma</div>
             <SegmentedPortfolioBar slices={breakdown.by_platform} />
           </div>
           <div className="space-y-1.5">
-            <div className="text-[0.72rem] font-medium text-fg-3 uppercase tracking-wide">Por tipo de activo</div>
+            <div className="text-[0.78rem] font-medium text-fg-3">Por tipo de activo</div>
             <SegmentedPortfolioBar slices={breakdown.by_asset_type} />
           </div>
         </div>
@@ -914,24 +820,15 @@ const SEVERITY_META: Record<FinanzasInsightAlert['severity'], { label: string; t
 function AlertCard({ alert, compact }: { alert: FinanzasInsightAlert; compact?: boolean }) {
   const meta = SEVERITY_META[alert.severity];
   return (
-    <div
-      className={cx(
-        'rounded-xl border px-3.5 py-2.5',
-        alert.severity === 'warn'
-          ? 'border-warn/30 bg-warn/5'
-          : alert.severity === 'opportunity'
-            ? 'border-accent/30 bg-accent/5'
-            : 'border-line bg-surface-2/50',
-      )}
-    >
+    <div className="py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-fg">{alert.title}</span>
+        <span className="font-semibold text-fg">{alert.title}</span>
         <div className="flex items-center gap-1.5">
-          {alert.metric ? <span className="text-[0.7rem] font-medium tabular-nums text-fg-2">{alert.metric}</span> : null}
+          {alert.metric ? <span className="text-xs font-medium tabular-nums text-fg-2">{alert.metric}</span> : null}
           <Badge tone={meta.tone}>{meta.label}</Badge>
         </div>
       </div>
-      <p className={cx('mt-1 text-xs text-fg-2', compact && 'line-clamp-2')}>{alert.detail}</p>
+      <p className={cx('mt-1 text-[0.82rem] text-fg-2', compact && 'line-clamp-2')}>{alert.detail}</p>
     </div>
   );
 }
@@ -1057,7 +954,7 @@ function AsistenteIaTab({
   return (
     <div className="space-y-5">
       {/* Asistente financiero IA */}
-      <section className="silo-card rounded-2xl p-5">
+      <section className={CAJA}>
         <SectionHead title="Asistente financiero IA">
           <span className="inline-flex items-center gap-1.5 text-[0.72rem] text-fg-3">
             <Lock className="size-3.5 text-accent" aria-hidden />
@@ -1076,8 +973,9 @@ function AsistenteIaTab({
             type="text"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Preguntale algo sobre tus gastos, cuotas, suscripciones o cartera…"
-            className={cx(inputCls, 'flex-1')}
+            placeholder="Preguntá sobre tus finanzas…"
+            aria-label="Pregunta para el asistente"
+            className="input flex-1"
           />
           <Button type="submit" variant="primary" icon={Send} loading={asking} disabled={question.trim().length < 2}>
             Preguntar
@@ -1091,7 +989,7 @@ function AsistenteIaTab({
               type="button"
               onClick={() => void askAi(chip)}
               disabled={asking}
-              className="rounded-full border border-line bg-surface-2 px-3 py-1 text-xs text-fg-2 transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent disabled:opacity-50"
+              className="silo-chip disabled:opacity-50"
             >
               {chip}
             </button>
@@ -1119,7 +1017,7 @@ function AsistenteIaTab({
       ) : insights ? (
         <>
           {/* Diagnóstico y alertas */}
-          <section className="silo-card rounded-2xl p-5">
+          <section className={CAJA}>
             <SectionHead title="Diagnóstico y alertas">
               {insights.savings_rate_pct !== null ? (
                 <Badge tone={insights.savings_rate_pct >= 20 ? 'ok' : insights.savings_rate_pct >= 0 ? 'neutral' : 'danger'}>
@@ -1130,7 +1028,7 @@ function AsistenteIaTab({
             {insights.alerts.length === 0 ? (
               <Empty icon={Sparkles} title="Sin alertas destacadas">Cargá más movimientos o posiciones para generar diagnósticos.</Empty>
             ) : (
-              <div className="grid gap-2.5 md:grid-cols-2">
+              <div className="silo-list">
                 {insights.alerts.map((a) => (
                   <AlertCard key={a.id} alert={a} />
                 ))}
@@ -1138,35 +1036,33 @@ function AsistenteIaTab({
             )}
           </section>
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Simulador rápido de cuotas */}
-            <section className="silo-card rounded-2xl p-5">
+            <section className={CAJA}>
               <SectionHead title="Simulador rápido de cuotas">
                 <Calculator className="size-4 text-fg-3" aria-hidden />
               </SectionHead>
               <form onSubmit={runSimulation} className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label className={labelCls}>Monto total (ARS)</label>
+                <Field label="Monto total (ARS)">
                   <input
                     type="number"
                     min={1}
                     step="any"
                     value={simAmount}
                     onChange={(e) => setSimAmount(e.target.value)}
-                    className={cx(inputCls, 'w-full tabular-nums')}
+                    className="input tabular-nums"
                   />
-                </div>
-                <div>
-                  <label className={labelCls}>Cuotas</label>
+                </Field>
+                <Field label="Cuotas">
                   <input
                     type="number"
                     min={1}
                     max={60}
                     value={simInst}
                     onChange={(e) => setSimInst(e.target.value)}
-                    className={cx(inputCls, 'w-full tabular-nums')}
+                    className="input tabular-nums"
                   />
-                </div>
+                </Field>
                 <div className="flex items-end">
                   <Button type="submit" variant="primary" loading={simBusy} className="w-full">
                     Simular
@@ -1203,14 +1099,14 @@ function AsistenteIaTab({
             </section>
 
             {/* Top 6 comercios del mes */}
-            <section className="silo-card rounded-2xl p-5">
+            <section className={CAJA}>
               <SectionHead title={`Top comercios (${month})`} />
               {insights.top_merchants.length === 0 ? (
                 <Empty icon={Wallet} title="Sin gastos registrados este mes">Los comercios aparecerán al cargar gastos.</Empty>
               ) : (
-                <ul className="space-y-2">
+                <ul className="silo-list">
                   {insights.top_merchants.map((m) => (
-                    <li key={m.name} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2/40 px-3 py-2 text-xs">
+                    <li key={m.name} className="flex items-center justify-between gap-3 py-3 text-[0.82rem]">
                       <div className="min-w-0">
                         <div className="truncate font-medium text-fg">{m.name}</div>
                         <div className="text-fg-3">
@@ -1228,9 +1124,9 @@ function AsistenteIaTab({
             </section>
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Suscripciones y fijos detectados */}
-            <section className="silo-card rounded-2xl p-5">
+            <section className={CAJA}>
               <SectionHead title="Suscripciones y fijos detectados">
                 <span className="text-xs tabular-nums text-fg-2">
                   {fmtArs(insights.subscriptions_monthly_ars)}/mes ·{' '}
@@ -1240,9 +1136,9 @@ function AsistenteIaTab({
               {insights.detected_subscriptions.length === 0 ? (
                 <Empty icon={CreditCard} title="Sin suscripciones detectadas">Se detectan automáticamente al repetir gastos en 2+ meses o servicios conocidos.</Empty>
               ) : (
-                <ul className="space-y-2">
+                <ul className="silo-list">
                   {insights.detected_subscriptions.map((s) => (
-                    <li key={s.key} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/40 px-3 py-2.5 text-xs">
+                    <li key={s.key} className="flex flex-wrap items-center justify-between gap-2 py-3 text-[0.82rem]">
                       <div className="min-w-0">
                         <div className="font-medium text-fg">{s.name}</div>
                         <div className="text-fg-3 tabular-nums">
@@ -1267,14 +1163,14 @@ function AsistenteIaTab({
             </section>
 
             {/* Reglas sugeridas */}
-            <section className="silo-card rounded-2xl p-5">
+            <section className={CAJA}>
               <SectionHead title="Reglas sugeridas" />
               {insights.suggested_rules.length === 0 ? (
                 <Empty icon={CheckCircle2} title="Todo categorizado">No hay comercios repetidos sin regla en Otros o Transferencias.</Empty>
               ) : (
-                <ul className="space-y-2">
+                <ul className="silo-list">
                   {insights.suggested_rules.map((r) => (
-                    <li key={r.key} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/40 px-3 py-2.5 text-xs">
+                    <li key={r.key} className="flex flex-wrap items-center justify-between gap-2 py-3 text-[0.82rem]">
                       <div className="min-w-0">
                         <div className="font-medium text-fg">
                           “{r.pattern}” → <span className="text-accent">{r.category}</span>
@@ -1552,7 +1448,7 @@ function MovimientosTab({
   return (
     <div className="space-y-5">
       {/* Formulario rápido */}
-      <form onSubmit={createTx} className="silo-card rounded-2xl p-5">
+      <form onSubmit={createTx} className={CAJA}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">Nuevo movimiento</h2>
           <Button size="sm" icon={RefreshCw} onClick={syncCompras} loading={syncing}>
@@ -1560,32 +1456,28 @@ function MovimientosTab({
           </Button>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <label className={labelCls}>Tipo</label>
-            <select value={kind} onChange={(e) => setKind(e.target.value as FinanzasTxKind)} className={cx(inputCls, 'w-full')}>
+          <Field label="Tipo">
+            <select value={kind} onChange={(e) => setKind(e.target.value as FinanzasTxKind)} className="input">
               {Object.entries(TX_KIND_LABEL).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className={labelCls}>Fecha</label>
-            <input type="date" value={occurredAt} onChange={(e) => setOccurredAt(e.target.value)} className={cx(inputCls, 'w-full')} />
-          </div>
-          <div>
-            <label className={labelCls}>Descripción</label>
+          </Field>
+          <Field label="Fecha">
+            <input type="date" value={occurredAt} onChange={(e) => setOccurredAt(e.target.value)} className="input" />
+          </Field>
+          <Field label="Descripción">
             <input
               type="text"
               placeholder="Ej: Coto, Sueldo, Pago Visa..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className={cx(inputCls, 'w-full')}
+              className="input"
             />
-          </div>
-          <div>
-            <label className={labelCls}>Monto y moneda</label>
+          </Field>
+          <Field label="Monto y moneda">
             <div className="flex gap-1.5">
               <input
                 type="number"
@@ -1594,28 +1486,26 @@ function MovimientosTab({
                 placeholder="0.00"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                className={cx(inputCls, 'min-w-0 flex-1 tabular-nums')}
+                className="input min-w-0 flex-1 tabular-nums"
               />
-              <select value={currency} onChange={(e) => setCurrency(e.target.value)} className={cx(inputCls, 'w-20 px-2')}>
+              <select aria-label="Moneda" value={currency} onChange={(e) => setCurrency(e.target.value)} className="input w-24">
                 <option value="ARS">ARS</option>
                 <option value="USD">USD</option>
                 <option value="USDT">USDT</option>
               </select>
             </div>
-          </div>
-          <div>
-            <label className={labelCls}>Categoría</label>
-            <select value={category} onChange={(e) => setCategory(e.target.value)} className={cx(inputCls, 'w-full')}>
+          </Field>
+          <Field label="Categoría">
+            <select value={category} onChange={(e) => setCategory(e.target.value)} className="input">
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className={labelCls}>{kind === 'transfer' ? 'Cuenta origen' : 'Cuenta'}</label>
-            <select value={accountId} onChange={(e) => setAccountId(e.target.value)} className={cx(inputCls, 'w-full')}>
+          </Field>
+          <Field label={kind === 'transfer' ? 'Cuenta origen' : 'Cuenta'}>
+            <select value={accountId} onChange={(e) => setAccountId(e.target.value)} className="input">
               <option value="">Sin asignar</option>
               {data.accounts.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -1623,11 +1513,10 @@ function MovimientosTab({
                 </option>
               ))}
             </select>
-          </div>
+          </Field>
           {kind === 'transfer' ? (
-            <div>
-              <label className={labelCls}>Cuenta destino</label>
-              <select value={transferAccountId} onChange={(e) => setTransferAccountId(e.target.value)} className={cx(inputCls, 'w-full')}>
+            <Field label="Cuenta destino">
+              <select value={transferAccountId} onChange={(e) => setTransferAccountId(e.target.value)} className="input">
                 <option value="">Sin asignar</option>
                 {data.accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -1635,11 +1524,10 @@ function MovimientosTab({
                   </option>
                 ))}
               </select>
-            </div>
+            </Field>
           ) : (
-            <div>
-              <label className={labelCls}>Tarjeta (opcional)</label>
-              <select value={cardId} onChange={(e) => setCardId(e.target.value)} className={cx(inputCls, 'w-full')}>
+            <Field label="Tarjeta (opcional)">
+              <select value={cardId} onChange={(e) => setCardId(e.target.value)} className="input">
                 <option value="">Ninguna</option>
                 {data.cards.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -1647,21 +1535,20 @@ function MovimientosTab({
                   </option>
                 ))}
               </select>
-            </div>
+            </Field>
           )}
           <div className="flex items-end gap-2">
             {kind === 'expense' ? (
-              <div className="w-24">
-                <label className={labelCls}>Cuotas</label>
+              <Field label="Cuotas" className="w-24">
                 <input
                   type="number"
                   min="1"
                   max="60"
                   value={installmentTotal}
                   onChange={(e) => setInstallmentTotal(e.target.value)}
-                  className={cx(inputCls, 'w-full tabular-nums')}
+                  className="input tabular-nums"
                 />
-              </div>
+              </Field>
             ) : null}
             <Button type="submit" variant="primary" icon={Plus} loading={saving} className="flex-1">
               Guardar
@@ -1672,7 +1559,7 @@ function MovimientosTab({
 
       {/* Candidatos ticket <-> tarjeta/cuenta para vincular sin duplicar */}
       {ticketCandidates.length > 0 ? (
-        <section className="silo-card rounded-2xl border border-warn/40 p-4">
+        <section className={cx(CAJA, 'border-warn/40')}>
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-warn">
               <AlertTriangle className="size-4" aria-hidden />
@@ -1721,28 +1608,30 @@ function MovimientosTab({
       ) : null}
 
       {/* Filtros y tabla */}
-      <section className="silo-card rounded-2xl p-5">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[180px] flex-1">
+      <section className={CAJA}>
+        <div className="mb-3 grid gap-2 sm:grid-cols-3">
+          <div className="relative col-span-full">
             <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-fg-3" aria-hidden />
             <input
               type="text"
               placeholder="Buscar comercio, descripción..."
+              aria-label="Buscar movimientos"
               value={q}
               onChange={(e) => {
                 setQ(e.target.value);
                 setPageOffset(0);
               }}
-              className={cx(inputCls, 'w-full pl-9')}
+              className="input pl-9"
             />
           </div>
           <select
+            aria-label="Filtrar por tipo"
             value={filterKind}
             onChange={(e) => {
               setFilterKind(e.target.value);
               setPageOffset(0);
             }}
-            className={inputCls}
+            className="input"
           >
             <option value="">Todos los tipos</option>
             {Object.entries(TX_KIND_LABEL).map(([k, v]) => (
@@ -1752,12 +1641,13 @@ function MovimientosTab({
             ))}
           </select>
           <select
+            aria-label="Filtrar por estado"
             value={filterStatus}
             onChange={(e) => {
               setFilterStatus(e.target.value);
               setPageOffset(0);
             }}
-            className={inputCls}
+            className="input"
           >
             <option value="">Todos los estados</option>
             {Object.entries(TX_STATUS_LABEL).map(([k, v]) => (
@@ -1767,12 +1657,13 @@ function MovimientosTab({
             ))}
           </select>
           <select
+            aria-label="Filtrar por categoría"
             value={filterCat}
             onChange={(e) => {
               setFilterCat(e.target.value);
               setPageOffset(0);
             }}
-            className={inputCls}
+            className="input"
           >
             <option value="">Todas las categorías</option>
             {CATEGORIES.map((c) => (
@@ -1784,11 +1675,11 @@ function MovimientosTab({
         </div>
 
         {selectedIds.length > 0 ? (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-accent/30 bg-accent/10 px-3 py-2">
+          <div className="mb-3 grid items-center gap-2 rounded-xl bg-wash px-3 py-2 sm:grid-cols-3 lg:grid-cols-[auto_1fr_1fr_1fr_auto_auto]">
             <span className="text-xs font-semibold text-accent">
               {selectedIds.length} seleccionado(s)
             </span>
-            <select value={bulkCategory} onChange={(e) => setBulkCategory(e.target.value)} className={cx(inputCls, 'h-8 text-xs')}>
+            <select aria-label="Categoría en lote" value={bulkCategory} onChange={(e) => setBulkCategory(e.target.value)} className="input">
               <option value="">Categoría…</option>
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -1796,7 +1687,7 @@ function MovimientosTab({
                 </option>
               ))}
             </select>
-            <select value={bulkKind} onChange={(e) => setBulkKind(e.target.value)} className={cx(inputCls, 'h-8 text-xs')}>
+            <select aria-label="Tipo en lote" value={bulkKind} onChange={(e) => setBulkKind(e.target.value)} className="input">
               <option value="">Tipo…</option>
               {Object.entries(TX_KIND_LABEL).map(([k, v]) => (
                 <option key={k} value={k}>
@@ -1804,7 +1695,7 @@ function MovimientosTab({
                 </option>
               ))}
             </select>
-            <select value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)} className={cx(inputCls, 'h-8 text-xs')}>
+            <select aria-label="Estado en lote" value={bulkStatus} onChange={(e) => setBulkStatus(e.target.value)} className="input">
               <option value="">Estado…</option>
               {Object.entries(TX_STATUS_LABEL).map(([k, v]) => (
                 <option key={k} value={k}>
@@ -1821,7 +1712,11 @@ function MovimientosTab({
           </div>
         ) : null}
 
-        {list.length === 0 ? (
+        {txAsync.error ? (
+          <ErrorBox>{txAsync.error.message}</ErrorBox>
+        ) : txAsync.loading && !txAsync.data ? (
+          <Loading label="Cargando movimientos…" />
+        ) : list.length === 0 ? (
           <Empty icon={ArrowLeftRight} title="Sin movimientos para este filtro">Probá cambiar el mes o registrar un nuevo movimiento.</Empty>
         ) : (
           <div className="divide-y divide-line">
@@ -1831,7 +1726,7 @@ function MovimientosTab({
                 aria-label="Seleccionar todos los movimientos visibles"
                 checked={allVisibleSelected}
                 onChange={toggleSelectAll}
-                className="size-3.5 accent-accent"
+                className="size-4"
               />
               <span>Seleccionar todos ({list.length})</span>
             </div>
@@ -1840,26 +1735,26 @@ function MovimientosTab({
               const isTransfer = tx.kind === 'transfer' || tx.kind === 'card_payment';
               const checked = selectedIds.includes(tx.id);
               return (
-                <div key={tx.id} className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="flex min-w-0 items-center gap-3">
+                <div key={tx.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-2.5">
+                  <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
                     <input
                       type="checkbox"
                       aria-label={`Seleccionar ${tx.description}`}
                       checked={checked}
                       onChange={() => toggleSelect(tx.id)}
-                      className="size-3.5 shrink-0 accent-accent"
+                      className="size-4 shrink-0"
                     />
                     <span
                       className={cx(
                         'flex size-8 shrink-0 items-center justify-center rounded-xl',
-                        isIn ? 'bg-accent/15 text-accent' : isTransfer ? 'bg-surface-2 text-fg-2' : 'bg-danger/10 text-danger',
+                        isIn ? 'bg-accent/15 text-accent' : 'bg-surface-2 text-fg-2',
                       )}
                     >
                       {isIn ? <ArrowDownLeft className="size-4" /> : isTransfer ? <ArrowLeftRight className="size-4" /> : <ArrowUpRight className="size-4" />}
                     </span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-medium">{tx.description}</span>
+                        <span className="min-w-0 text-sm font-medium break-words">{tx.description}</span>
                         {tx.installment_total && tx.installment_total > 1 ? (
                           <Badge tone="neutral">
                             {tx.installment_number}/{tx.installment_total}
@@ -1877,7 +1772,7 @@ function MovimientosTab({
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="ml-auto flex shrink-0 items-center gap-1.5">
                     {tx.kind === 'expense' ? (
                       <button
                         type="button"
@@ -1916,7 +1811,7 @@ function MovimientosTab({
                       type="button"
                       aria-label="Eliminar movimiento"
                       onClick={() => void deleteTx(tx.id)}
-                      className="rounded-lg p-1.5 text-fg-3 hover:bg-danger/10 hover:text-danger"
+                      className="silo-icon-btn text-fg-3 hover:!bg-danger/10 hover:!text-danger"
                     >
                       <Trash2 className="size-4" />
                     </button>
@@ -2040,7 +1935,7 @@ function TarjetasTab({
     <div className="space-y-5">
       <div className="grid gap-3 md:grid-cols-2">
         {data.cards.map((c) => (
-          <div key={c.id} className="silo-card rounded-2xl p-5">
+          <div key={c.id} className={CAJA}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2">
@@ -2058,7 +1953,7 @@ function TarjetasTab({
                 type="button"
                 aria-label="Eliminar tarjeta"
                 onClick={() => void deleteCard(c.id)}
-                className="rounded-lg p-1.5 text-fg-3 hover:bg-danger/10 hover:text-danger"
+                className="silo-icon-btn text-fg-3 hover:!bg-danger/10 hover:!text-danger"
               >
                 <Trash2 className="size-4" />
               </button>
@@ -2080,7 +1975,7 @@ function TarjetasTab({
       </div>
 
       {/* Proyección detallada */}
-      <section className="silo-card rounded-2xl p-5">
+      <section className={CAJA}>
         <SectionHead title="Detalle de cuotas proyectadas">
           <Button size="sm" icon={RefreshCw} onClick={projectFutureInstallments} loading={projecting}>
             Proyectar faltantes
@@ -2097,9 +1992,9 @@ function TarjetasTab({
                   <span className="tabular-nums text-accent">{fmtArs(p.total_ars)}</span>
                 </div>
                 {p.items.length > 0 ? (
-                  <ul className="space-y-1">
+                  <ul className="silo-list">
                     {p.items.map((item) => (
-                      <li key={item.id} className="flex items-center justify-between rounded-lg bg-surface-2/50 px-3 py-1.5 text-xs">
+                      <li key={item.id} className="flex items-center justify-between gap-3 py-2 text-[0.82rem]">
                         <span>
                           {item.description}{' '}
                           <span className="text-fg-3">
@@ -2118,16 +2013,16 @@ function TarjetasTab({
       </section>
 
       {/* Agregar tarjeta */}
-      <form onSubmit={createCard} className="silo-card rounded-2xl p-5">
+      <form onSubmit={createCard} className={CAJA}>
         <SectionHead title="Agregar tarjeta" />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <input placeholder="Nombre (ej: Visa ICBC)" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} required />
-          <input placeholder="Banco (ej: ICBC)" value={institution} onChange={(e) => setInstitution(e.target.value)} className={inputCls} />
-          <input placeholder="Red (Visa/Master)" value={network} onChange={(e) => setNetwork(e.target.value)} className={inputCls} />
-          <input placeholder="Últimos 4 dígitos" maxLength={4} value={last4} onChange={(e) => setLast4(e.target.value)} className={inputCls} />
-          <input type="number" min="1" max="31" placeholder="Día cierre" value={closingDay} onChange={(e) => setClosingDay(e.target.value)} className={inputCls} />
-          <input type="number" min="1" max="31" placeholder="Día vencimiento" value={dueDay} onChange={(e) => setDueDay(e.target.value)} className={inputCls} />
-          <input type="number" min="0" placeholder="Límite ARS" value={limitArs} onChange={(e) => setLimitArs(e.target.value)} className={inputCls} />
+          <input placeholder="Nombre (ej: Visa ICBC)" aria-label="Nombre (ej: Visa ICBC)" value={name} onChange={(e) => setName(e.target.value)} className="input" required />
+          <input placeholder="Banco (ej: ICBC)" aria-label="Banco (ej: ICBC)" value={institution} onChange={(e) => setInstitution(e.target.value)} className="input" />
+          <input placeholder="Red (Visa/Master)" aria-label="Red (Visa/Master)" value={network} onChange={(e) => setNetwork(e.target.value)} className="input" />
+          <input placeholder="Últimos 4 dígitos" aria-label="Últimos 4 dígitos" maxLength={4} value={last4} onChange={(e) => setLast4(e.target.value)} className="input" />
+          <input type="number" min="1" max="31" placeholder="Día cierre" aria-label="Día cierre" value={closingDay} onChange={(e) => setClosingDay(e.target.value)} className="input" />
+          <input type="number" min="1" max="31" placeholder="Día vencimiento" aria-label="Día vencimiento" value={dueDay} onChange={(e) => setDueDay(e.target.value)} className="input" />
+          <input type="number" min="0" placeholder="Límite ARS" aria-label="Límite ARS" value={limitArs} onChange={(e) => setLimitArs(e.target.value)} className="input" />
           <Button type="submit" variant="primary" icon={Plus} loading={saving}>
             Agregar tarjeta
           </Button>
@@ -2248,19 +2143,18 @@ function InversionesTab({
   return (
     <div className="space-y-5">
       {/* Total cartera + TC referencia */}
-      <div className="silo-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
+      <div className={cx(CAJA, 'silo-panel-mint flex flex-wrap items-center justify-between gap-4')}>
         <div>
           <div className="text-xs text-fg-3">Total cartera consolidada</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <span className="text-2xl font-semibold tabular-nums">{fmtUsd(data.kpis.investments_total_usd)}</span>
+            <span className="silo-amount">{fmtUsd(data.kpis.investments_total_usd)}</span>
             <span className="text-base font-medium text-fg-2 tabular-nums">≈ {fmtArs(data.kpis.investments_total_ars)}</span>
           </div>
         </div>
         <div className="flex flex-wrap items-end gap-2">
-          <div>
-            <label className={labelCls}>Tipo de cambio USD (ARS)</label>
-            <input type="number" min="1" step="0.01" value={usdRate} onChange={(e) => setUsdRate(e.target.value)} className={cx(inputCls, 'w-32 tabular-nums')} />
-          </div>
+          <Field label="Tipo de cambio USD (ARS)">
+            <input type="number" min="1" step="0.01" value={usdRate} onChange={(e) => setUsdRate(e.target.value)} className="input w-32 tabular-nums" />
+          </Field>
           <Button size="sm" onClick={saveUsdRate}>
             Guardar TC
           </Button>
@@ -2275,7 +2169,7 @@ function InversionesTab({
 
       {/* Posiciones agrupadas por plataforma */}
       {grouped.length === 0 ? (
-        <div className="silo-card rounded-2xl p-5">
+        <div className={CAJA}>
           <Empty icon={TrendingUp} title="Sin posiciones cargadas">Agregá tus tenencias de Balanz, Bull Market o Binance abajo.</Empty>
         </div>
       ) : (
@@ -2283,7 +2177,7 @@ function InversionesTab({
           const totalArs = items.reduce((acc, i) => acc + i.market_value_ars, 0);
           const totalUsd = arsToUsd(totalArs, data.settings.usd_rate);
           return (
-            <section key={plat} className="silo-card rounded-2xl p-5">
+            <section key={plat} className={CAJA}>
               <SectionHead title={plat}>
                 <span className="text-sm font-semibold tabular-nums text-accent">
                   {fmtUsd(totalUsd)} <span className="font-normal text-fg-3">· {fmtArs(totalArs)}</span>
@@ -2300,16 +2194,16 @@ function InversionesTab({
       )}
 
       {/* Alta posición */}
-      <form onSubmit={addPosition} className="silo-card rounded-2xl p-5">
+      <form onSubmit={addPosition} className={CAJA}>
         <SectionHead title="Agregar posición" />
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <select value={platform} onChange={(e) => setPlatform(e.target.value as FinanzasPlatform)} className={inputCls}>
+          <select aria-label="Plataforma" value={platform} onChange={(e) => setPlatform(e.target.value as FinanzasPlatform)} className="input">
             <option value="Balanz">Balanz</option>
             <option value="Bull Market">Bull Market</option>
             <option value="Binance">Binance</option>
             <option value="Otro">Otro</option>
           </select>
-          <select value={assetType} onChange={(e) => setAssetType(e.target.value as FinanzasAssetType)} className={inputCls}>
+          <select aria-label="Tipo de activo" value={assetType} onChange={(e) => setAssetType(e.target.value as FinanzasAssetType)} className="input">
             <option value="cedear">CEDEAR</option>
             <option value="bono">Bono</option>
             <option value="fci">FCI</option>
@@ -2319,13 +2213,13 @@ function InversionesTab({
             <option value="plazo_fijo">Plazo fijo</option>
             <option value="otro">Otro</option>
           </select>
-          <input placeholder="Ticker (ej: SPY, BTC, AL30)" value={symbol} onChange={(e) => setSymbol(e.target.value)} className={inputCls} required />
-          <input placeholder="Nombre" value={name} onChange={(e) => setName(e.target.value)} className={inputCls} required />
-          <input type="number" step="any" min="0" placeholder="Cantidad" value={quantity} onChange={(e) => setQuantity(e.target.value)} className={inputCls} required />
-          <input type="number" step="any" min="0" placeholder="Costo promedio" value={avgCost} onChange={(e) => setAvgCost(e.target.value)} className={inputCls} />
-          <input type="number" step="any" min="0" placeholder="Precio actual" value={currentPrice} onChange={(e) => setCurrentPrice(e.target.value)} className={inputCls} />
+          <input placeholder="Ticker (ej: SPY, BTC, AL30)" aria-label="Ticker (ej: SPY, BTC, AL30)" value={symbol} onChange={(e) => setSymbol(e.target.value)} className="input" required />
+          <input placeholder="Nombre" aria-label="Nombre" value={name} onChange={(e) => setName(e.target.value)} className="input" required />
+          <input type="number" step="any" min="0" placeholder="Cantidad" aria-label="Cantidad" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="input" required />
+          <input type="number" step="any" min="0" placeholder="Costo promedio" aria-label="Costo promedio" value={avgCost} onChange={(e) => setAvgCost(e.target.value)} className="input" />
+          <input type="number" step="any" min="0" placeholder="Precio actual" aria-label="Precio actual" value={currentPrice} onChange={(e) => setCurrentPrice(e.target.value)} className="input" />
           <div className="flex gap-2">
-            <select value={currency} onChange={(e) => setCurrency(e.target.value)} className={cx(inputCls, 'w-24')}>
+            <select aria-label="Moneda" value={currency} onChange={(e) => setCurrency(e.target.value)} className="input w-24">
               <option value="ARS">ARS</option>
               <option value="USD">USD</option>
               <option value="USDT">USDT</option>
@@ -2381,7 +2275,7 @@ function PositionRow({
           onBlur={() => {
             if (Number(priceDraft) !== p.current_price) void onUpdatePrice(p.id, priceDraft);
           }}
-          className={cx(inputCls, 'h-8 w-24 text-right text-xs tabular-nums')}
+          className="input w-24 text-right tabular-nums"
         />
         <div className="w-32 text-right tabular-nums">
           <div className="text-sm font-semibold">{fmtMoney(p.market_value, p.currency)}</div>
@@ -2395,7 +2289,7 @@ function PositionRow({
           type="button"
           aria-label="Eliminar posición"
           onClick={() => void onDelete(p.id)}
-          className="rounded-lg p-1.5 text-fg-3 hover:bg-danger/10 hover:text-danger"
+          className="silo-icon-btn text-fg-3 hover:!bg-danger/10 hover:!text-danger"
         >
           <Trash2 className="size-4" />
         </button>
@@ -2519,7 +2413,7 @@ function FileUploadImportCard({
       : null;
 
   return (
-    <section className="silo-card rounded-2xl p-5">
+    <section className={CAJA}>
       <SectionHead title="Subir archivo (.csv, .xlsx, .pdf)" />
       <div className="space-y-3">
         <div
@@ -2549,26 +2443,26 @@ function FileUploadImportCard({
               'Arrastrá un resumen de Mercado Pago (.csv/.xlsx), ICBC Cuenta/Visa/Master (.pdf), Balanz o Binance (.pdf)'
             )}
           </div>
-          <label className="cursor-pointer rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-fg hover:border-accent">
+          <label className="silo-btn silo-btn-secondary silo-btn-sm cursor-pointer focus-within:outline-2 focus-within:outline-accent">
             Elegir archivo
             <input
               type="file"
               accept=".csv,.xlsx,.pdf"
-              className="hidden"
+              className="sr-only"
               onChange={(e) => handleSelectFile(e.target.files?.[0] ?? null)}
             />
           </label>
         </div>
 
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <select value={parser} onChange={(e) => setParser(e.target.value as FinanzasImportParserOption)} className={inputCls}>
+          <select aria-label="Formato del archivo" value={parser} onChange={(e) => setParser(e.target.value as FinanzasImportParserOption)} className="input">
             {(Object.keys(FORMAT_LABELS) as FinanzasImportParserOption[]).map((k) => (
               <option key={k} value={k}>
                 {FORMAT_LABELS[k]}
               </option>
             ))}
           </select>
-          <select value={accountId} onChange={(e) => setAccountId(e.target.value)} className={inputCls}>
+          <select aria-label="Cuenta destino" value={accountId} onChange={(e) => setAccountId(e.target.value)} className="input">
             <option value="">Cuenta destino (movimientos)</option>
             {data.accounts.map((a) => (
               <option key={a.id} value={a.id}>
@@ -2576,7 +2470,7 @@ function FileUploadImportCard({
               </option>
             ))}
           </select>
-          <select value={cardId} onChange={(e) => setCardId(e.target.value)} className={inputCls}>
+          <select aria-label="Tarjeta destino" value={cardId} onChange={(e) => setCardId(e.target.value)} className="input">
             <option value="">Tarjeta destino (opcional)</option>
             {data.cards.map((c) => (
               <option key={c.id} value={c.id}>
@@ -2587,9 +2481,10 @@ function FileUploadImportCard({
           <input
             type="text"
             placeholder="Nombre propio (transferencias MP)"
+            aria-label="Nombre propio en transferencias"
             value={ownerHint}
             onChange={(e) => setOwnerHint(e.target.value)}
-            className={inputCls}
+            className="input"
           />
         </div>
 
@@ -2648,7 +2543,7 @@ function FileUploadImportCard({
             </div>
 
             {filePreview.warnings.length > 0 ? (
-              <div className="space-y-1 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs text-amber-200">
+              <div className="space-y-1 rounded-lg bg-warn/10 px-2.5 py-2 text-xs text-warn">
                 {filePreview.warnings.map((w, i) => (
                   <div key={i} className="flex items-start gap-1.5">
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -2785,27 +2680,27 @@ function CategoryRulesCard({
   };
 
   return (
-    <section className="silo-card rounded-2xl p-5">
+    <section className={CAJA}>
       <SectionHead title="Reglas de categorización">
         <Button size="sm" icon={Sparkles} onClick={applyRules} loading={busy}>
           Aplicar a movimientos existentes
         </Button>
       </SectionHead>
-      <div className="mb-3 space-y-1.5">
+      <div className="silo-list mb-3">
         {rules.length === 0 ? (
           <p className="text-xs text-fg-3">
             Aún no hay reglas propias. Ej: <code className="rounded bg-surface-2 px-1">delyfrutas</code> → Verdulería.
           </p>
         ) : (
           rules.map((r) => (
-            <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-2/50 px-3 py-2 text-sm">
+            <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-sm">
               <div className="flex min-w-0 items-center gap-2">
                 <input
                   type="checkbox"
                   aria-label={`Activar regla ${r.pattern}`}
                   checked={r.active}
                   onChange={() => void toggleRule(r)}
-                  className="size-3.5 accent-accent"
+                  className="size-4"
                 />
                 <span className={cx('font-mono text-xs', !r.active && 'line-through text-fg-3')}>{r.pattern}</span>
                 <span className="text-xs text-fg-3">→</span>
@@ -2818,7 +2713,7 @@ function CategoryRulesCard({
                   type="button"
                   aria-label="Eliminar regla"
                   onClick={() => void deleteRule(r.id)}
-                  className="rounded-lg p-1 text-fg-3 hover:bg-danger/10 hover:text-danger"
+                  className="silo-icon-btn text-fg-3 hover:!bg-danger/10 hover:!text-danger"
                 >
                   <Trash2 className="size-3.5" />
                 </button>
@@ -2830,19 +2725,20 @@ function CategoryRulesCard({
       <form onSubmit={createRule} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
         <input
           placeholder="Texto contiene (ej: delyfrutas)"
+          aria-label="Texto que contiene el movimiento"
           value={pattern}
           onChange={(e) => setPattern(e.target.value)}
-          className={inputCls}
+          className="input"
           required
         />
-        <select value={category} onChange={(e) => setCategory(e.target.value)} className={inputCls}>
+        <select aria-label="Categoría de la regla" value={category} onChange={(e) => setCategory(e.target.value)} className="input">
           {CATEGORIES.map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
         </select>
-        <select value={kind} onChange={(e) => setKind(e.target.value)} className={inputCls}>
+        <select aria-label="Tipo de la regla" value={kind} onChange={(e) => setKind(e.target.value)} className="input">
           <option value="">Mantener tipo</option>
           {Object.entries(TX_KIND_LABEL).map(([k, v]) => (
             <option key={k} value={k}>
@@ -2855,9 +2751,10 @@ function CategoryRulesCard({
           min="0"
           max="10000"
           placeholder="Prioridad"
+          aria-label="Prioridad"
           value={priority}
           onChange={(e) => setPriority(e.target.value)}
-          className={cx(inputCls, 'tabular-nums')}
+          className="input tabular-nums"
         />
         <Button type="submit" variant="primary" icon={Plus} loading={busy}>
           Agregar regla
@@ -3096,7 +2993,7 @@ function CuentasImportTab({
   return (
     <div className="space-y-5">
       {/* Ajustes personales (Fase 1) */}
-      <form onSubmit={savePersonalSettings} className="silo-card rounded-2xl p-5 space-y-4">
+      <form onSubmit={savePersonalSettings} className={cx(CAJA, 'space-y-4')}>
         <SectionHead title="Ajustes personales">
           <Button type="submit" variant="primary" size="sm" loading={savingPersonal}>
             Guardar ajustes
@@ -3106,33 +3003,31 @@ function CuentasImportTab({
           Configuración explícita y flexible: nunca reclasifica movimientos existentes automáticamente. El alquiler solo suma extracciones que confirmes manualmente en Movimientos.
         </p>
 
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           {/* Ahorro objetivo sueldo 500-600k */}
           <div className="rounded-xl border border-line bg-surface-2/40 p-3.5 space-y-2.5">
             <div className="text-xs font-semibold text-fg">Ahorro objetivo sueldo (ARS)</div>
             <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className={labelCls}>Mínimo</label>
+              <Field label="Mínimo">
                 <input
                   type="number"
                   min={0}
                   step="10000"
                   value={savingsMin}
                   onChange={(e) => setSavingsMin(e.target.value)}
-                  className={cx(inputCls, 'w-full tabular-nums')}
+                  className="input tabular-nums"
                 />
-              </div>
-              <div>
-                <label className={labelCls}>Máximo</label>
+              </Field>
+              <Field label="Máximo">
                 <input
                   type="number"
                   min={0}
                   step="10000"
                   value={savingsMax}
                   onChange={(e) => setSavingsMax(e.target.value)}
-                  className={cx(inputCls, 'w-full tabular-nums')}
+                  className="input tabular-nums"
                 />
-              </div>
+              </Field>
             </div>
             <div className="text-[0.72rem] text-fg-3">
               Rango de referencia mensual sobre tu ahorro neto confirmado (definilo según tu situación).
@@ -3148,14 +3043,13 @@ function CuentasImportTab({
                   type="checkbox"
                   checked={psEnabled}
                   onChange={(e) => setPsEnabled(e.target.checked)}
-                  className="size-3.5 accent-accent"
+                  className="size-4"
                 />
                 Activo
               </label>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className={labelCls}>Descuento previo (%)</label>
+              <Field label="Descuento previo (%)">
                 <input
                   type="number"
                   min={0}
@@ -3163,11 +3057,10 @@ function CuentasImportTab({
                   step="0.5"
                   value={psFeePct}
                   onChange={(e) => setPsFeePct(e.target.value)}
-                  className={cx(inputCls, 'w-full tabular-nums')}
+                  className="input tabular-nums"
                 />
-              </div>
-              <div>
-                <label className={labelCls}>Tu parte del resto (%)</label>
+              </Field>
+              <Field label="Tu parte del resto (%)">
                 <input
                   type="number"
                   min={0}
@@ -3175,16 +3068,17 @@ function CuentasImportTab({
                   step="0.5"
                   value={psSharePct}
                   onChange={(e) => setPsSharePct(e.target.value)}
-                  className={cx(inputCls, 'w-full tabular-nums')}
+                  className="input tabular-nums"
                 />
-              </div>
+              </Field>
             </div>
             <input
               type="text"
               placeholder="Etiqueta opcional del % descontado (sin asumir destino)"
+              aria-label="Etiqueta del descuento"
               value={psFeeLabel}
               onChange={(e) => setPsFeeLabel(e.target.value)}
-              className={cx(inputCls, 'w-full text-xs')}
+              className="input"
             />
             {(() => {
               const g = Math.max(0, Number(psSampleGross) || 0);
@@ -3200,7 +3094,7 @@ function CuentasImportTab({
                     <input
                       type="number"
                       min={0}
-                      value={psSampleGross}
+                      aria-label="Monto recibido de ejemplo" value={psSampleGross}
                       onChange={(e) => setPsSampleGross(e.target.value)}
                       className="h-6 w-24 rounded border border-line bg-surface-2 px-1.5 text-xs text-fg tabular-nums"
                     />
@@ -3217,10 +3111,10 @@ function CuentasImportTab({
           <div className="rounded-xl border border-line bg-surface-2/40 p-3.5 space-y-2.5">
             <div className="text-xs font-semibold text-fg">Reserva MP Me (sin doble conteo)</div>
             <div className="grid grid-cols-2 gap-2">
-              <select
+              <select aria-label="Modo de la reserva"
                 value={mpMode}
                 onChange={(e) => setMpMode(e.target.value as 'disabled' | 'manual' | 'account')}
-                className={cx(inputCls, 'w-full text-xs')}
+                className="input"
               >
                 <option value="disabled">Desactivada</option>
                 <option value="manual">Monto manual</option>
@@ -3229,27 +3123,26 @@ function CuentasImportTab({
               <input
                 type="text"
                 placeholder="Etiqueta"
+                aria-label="Etiqueta de la reserva"
                 value={mpLabel}
                 onChange={(e) => setMpLabel(e.target.value)}
-                className={cx(inputCls, 'w-full text-xs')}
+                className="input"
               />
             </div>
             {mpMode === 'manual' ? (
-              <div>
-                <label className={labelCls}>Monto reserva (ARS)</label>
+              <Field label="Monto reserva (ARS)">
                 <input
                   type="number"
                   min={0}
                   step="1000"
                   value={mpAmount}
                   onChange={(e) => setMpAmount(e.target.value)}
-                  className={cx(inputCls, 'w-full tabular-nums')}
+                  className="input tabular-nums"
                 />
-              </div>
+              </Field>
             ) : mpMode === 'account' ? (
-              <div>
-                <label className={labelCls}>Cuenta vinculada (ya incluida en saldos)</label>
-                <select value={mpAccountId} onChange={(e) => setMpAccountId(e.target.value)} className={cx(inputCls, 'w-full text-xs')}>
+              <Field label="Cuenta vinculada (ya incluida en saldos)">
+                <select value={mpAccountId} onChange={(e) => setMpAccountId(e.target.value)} className="input">
                   <option value="">Elegir cuenta…</option>
                   {data.accounts.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -3257,7 +3150,7 @@ function CuentasImportTab({
                     </option>
                   ))}
                 </select>
-              </div>
+              </Field>
             ) : null}
             {mpMode !== 'disabled' ? (
               <div className="flex flex-col gap-1 text-xs text-fg-2">
@@ -3266,7 +3159,7 @@ function CuentasImportTab({
                     type="checkbox"
                     checked={mpInAvailable}
                     onChange={(e) => setMpInAvailable(e.target.checked)}
-                    className="size-3.5 accent-accent"
+                    className="size-4"
                   />
                   Contar en disponible líquido
                 </label>
@@ -3275,7 +3168,7 @@ function CuentasImportTab({
                     type="checkbox"
                     checked={mpInNetWorth}
                     onChange={(e) => setMpInNetWorth(e.target.checked)}
-                    className="size-3.5 accent-accent"
+                    className="size-4"
                   />
                   Contar en patrimonio (una sola vez)
                 </label>
@@ -3292,15 +3185,15 @@ function CuentasImportTab({
       <CategoryRulesCard reload={reload} notify={notify} fail={fail} />
 
       {/* Importador CSV / texto ICBC */}
-      <section className="silo-card rounded-2xl p-5">
+      <section className={CAJA}>
         <SectionHead title="Importar movimientos (CSV / Resumen ICBC)" />
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <select value={importFormat} onChange={(e) => setImportFormat(e.target.value as 'csv' | 'icbc-text')} className={inputCls}>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <select aria-label="Formato del texto" value={importFormat} onChange={(e) => setImportFormat(e.target.value as 'csv' | 'icbc-text')} className="input">
               <option value="csv">CSV genérico / Mercado Pago / banco</option>
               <option value="icbc-text">Texto pegado resumen ICBC</option>
             </select>
-            <select value={importAccountId} onChange={(e) => setImportAccountId(e.target.value)} className={inputCls}>
+            <select aria-label="Cuenta" value={importAccountId} onChange={(e) => setImportAccountId(e.target.value)} className="input">
               <option value="">Cuenta (opcional)</option>
               {data.accounts.map((a) => (
                 <option key={a.id} value={a.id}>
@@ -3308,7 +3201,7 @@ function CuentasImportTab({
                 </option>
               ))}
             </select>
-            <select value={importCardId} onChange={(e) => setImportCardId(e.target.value)} className={inputCls}>
+            <select aria-label="Tarjeta" value={importCardId} onChange={(e) => setImportCardId(e.target.value)} className="input">
               <option value="">Tarjeta (opcional)</option>
               {data.cards.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -3326,7 +3219,8 @@ function CuentasImportTab({
             }
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
-            className="w-full rounded-xl border border-line bg-surface-2 p-3 font-mono text-xs text-fg outline-none focus:border-accent"
+            aria-label="Texto para importar"
+            className="input font-mono"
           />
           <div className="flex flex-wrap gap-2">
             <Button icon={Upload} onClick={runPreview} loading={importing}>
@@ -3367,7 +3261,7 @@ function CuentasImportTab({
       </section>
 
       {/* Cuentas */}
-      <section className="silo-card rounded-2xl p-5">
+      <section className={CAJA}>
         <SectionHead title="Cuentas y billeteras" />
         <div className="mb-4 divide-y divide-line">
           {data.accounts.map((a) => (
@@ -3383,7 +3277,7 @@ function CuentasImportTab({
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-semibold tabular-nums">{fmtMoney(a.balance, a.currency)}</span>
-                <button type="button" onClick={() => void deleteAccount(a.id)} className="rounded-lg p-1.5 text-fg-3 hover:bg-danger/10 hover:text-danger">
+                <button type="button" aria-label={`Eliminar cuenta ${a.name}`} onClick={() => void deleteAccount(a.id)} className="silo-icon-btn text-fg-3 hover:!bg-danger/10 hover:!text-danger">
                   <Trash2 className="size-4" />
                 </button>
               </div>
@@ -3391,9 +3285,9 @@ function CuentasImportTab({
           ))}
         </div>
         <form onSubmit={addAccount} className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-          <input placeholder="Nombre" value={accName} onChange={(e) => setAccName(e.target.value)} className={inputCls} required />
-          <input placeholder="Institución" value={accInst} onChange={(e) => setAccInst(e.target.value)} className={inputCls} />
-          <select value={accKind} onChange={(e) => setAccKind(e.target.value as FinanzasAccountKind)} className={inputCls}>
+          <input placeholder="Nombre" aria-label="Nombre" value={accName} onChange={(e) => setAccName(e.target.value)} className="input" required />
+          <input placeholder="Institución" aria-label="Institución" value={accInst} onChange={(e) => setAccInst(e.target.value)} className="input" />
+          <select aria-label="Tipo de cuenta" value={accKind} onChange={(e) => setAccKind(e.target.value as FinanzasAccountKind)} className="input">
             {Object.entries(ACCOUNT_KIND_LABEL).map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
@@ -3401,12 +3295,12 @@ function CuentasImportTab({
             ))}
           </select>
           <div className="flex gap-1.5">
-            <select value={accCur} onChange={(e) => setAccCur(e.target.value)} className={cx(inputCls, 'w-20 px-2')}>
+            <select aria-label="Moneda de la cuenta" value={accCur} onChange={(e) => setAccCur(e.target.value)} className="input w-24">
               <option value="ARS">ARS</option>
               <option value="USD">USD</option>
               <option value="USDT">USDT</option>
             </select>
-            <input type="number" step="0.01" placeholder="Saldo ini." value={accInit} onChange={(e) => setAccInit(e.target.value)} className={cx(inputCls, 'min-w-0 flex-1')} />
+            <input type="number" step="0.01" placeholder="Saldo ini." aria-label="Saldo ini." value={accInit} onChange={(e) => setAccInit(e.target.value)} className="input min-w-0 flex-1" />
           </div>
           <Button type="submit" variant="primary" icon={Plus}>
             Agregar
@@ -3414,13 +3308,13 @@ function CuentasImportTab({
         </form>
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Recurrentes / Gastos fijos */}
-        <section className="silo-card rounded-2xl p-5">
+        <section className={CAJA}>
           <SectionHead title="Gastos fijos y suscripciones" />
-          <div className="mb-3 space-y-1.5">
+          <div className="silo-list mb-3">
             {data.recurring_rules.map((r: FinanzasRecurringRule) => (
-              <div key={r.id} className="flex items-center justify-between rounded-xl bg-surface-2/50 px-3 py-2 text-sm">
+              <div key={r.id} className="flex items-center justify-between py-2.5 text-sm">
                 <div>
                   <span className="font-medium">{r.name}</span>
                   <span className="ml-2 text-xs text-fg-3">
@@ -3429,7 +3323,7 @@ function CuentasImportTab({
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="tabular-nums font-medium">{fmtMoney(r.amount, r.currency)}</span>
-                  <button type="button" onClick={() => void deleteRecurring(r.id)} className="text-fg-3 hover:text-danger">
+                  <button type="button" aria-label={`Eliminar gasto fijo ${r.name}`} onClick={() => void deleteRecurring(r.id)} className="silo-icon-btn text-fg-3 hover:!text-danger">
                     <Trash2 className="size-3.5" />
                   </button>
                 </div>
@@ -3437,17 +3331,17 @@ function CuentasImportTab({
             ))}
           </div>
           <form onSubmit={addRecurring} className="grid gap-2 sm:grid-cols-2">
-            <input placeholder="Nombre (ej: Spotify)" value={recName} onChange={(e) => setRecName(e.target.value)} className={inputCls} required />
-            <select value={recCat} onChange={(e) => setRecCat(e.target.value)} className={inputCls}>
+            <input placeholder="Nombre (ej: Spotify)" aria-label="Nombre (ej: Spotify)" value={recName} onChange={(e) => setRecName(e.target.value)} className="input" required />
+            <select aria-label="Categoría del gasto fijo" value={recCat} onChange={(e) => setRecCat(e.target.value)} className="input">
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
               ))}
             </select>
-            <input type="number" step="0.01" min="0" placeholder="Monto ARS" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} className={inputCls} required />
+            <input type="number" step="0.01" min="0" placeholder="Monto ARS" aria-label="Monto ARS" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} className="input" required />
             <div className="flex gap-2">
-              <input type="number" min="1" max="31" placeholder="Día" value={recDay} onChange={(e) => setRecDay(e.target.value)} className={cx(inputCls, 'w-20')} />
+              <input type="number" min="1" max="31" placeholder="Día" aria-label="Día" value={recDay} onChange={(e) => setRecDay(e.target.value)} className="input w-24" />
               <Button type="submit" variant="primary" icon={Plus} className="flex-1">
                 Agregar
               </Button>
@@ -3456,15 +3350,15 @@ function CuentasImportTab({
         </section>
 
         {/* Presupuestos */}
-        <section className="silo-card rounded-2xl p-5">
+        <section className={CAJA}>
           <SectionHead title="Presupuestos mensuales" />
-          <div className="mb-3 space-y-1.5">
+          <div className="silo-list mb-3">
             {data.budgets.map((b) => (
-              <div key={b.id} className="flex items-center justify-between rounded-xl bg-surface-2/50 px-3 py-2 text-sm">
+              <div key={b.id} className="flex items-center justify-between py-2.5 text-sm">
                 <span className="font-medium">{b.category}</span>
                 <div className="flex items-center gap-2">
                   <span className="tabular-nums font-medium">{fmtArs(b.limit_ars)}</span>
-                  <button type="button" onClick={() => void deleteBudget(b.id)} className="text-fg-3 hover:text-danger">
+                  <button type="button" aria-label={`Eliminar presupuesto de ${b.category}`} onClick={() => void deleteBudget(b.id)} className="silo-icon-btn text-fg-3 hover:!text-danger">
                     <Trash2 className="size-3.5" />
                   </button>
                 </div>
@@ -3472,14 +3366,14 @@ function CuentasImportTab({
             ))}
           </div>
           <form onSubmit={saveBudget} className="flex flex-wrap gap-2">
-            <select value={budCat} onChange={(e) => setBudCat(e.target.value)} className={cx(inputCls, 'flex-1')}>
+            <select aria-label="Categoría del presupuesto" value={budCat} onChange={(e) => setBudCat(e.target.value)} className="input flex-1">
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
               ))}
             </select>
-            <input type="number" min="0" placeholder="Límite ARS" value={budLimit} onChange={(e) => setBudLimit(e.target.value)} className={cx(inputCls, 'w-32')} required />
+            <input type="number" min="0" placeholder="Límite ARS" aria-label="Límite ARS" value={budLimit} onChange={(e) => setBudLimit(e.target.value)} className="input w-32" required />
             <Button type="submit" variant="primary">
               Guardar
             </Button>

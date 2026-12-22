@@ -75,10 +75,7 @@ export function RelatedPanel({ item, initial }: { item: Item; initial: RelatedIt
   return (
     <section aria-label="Relacionados">
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="flex items-center gap-1.5 text-[0.75rem] font-semibold tracking-wider text-fg-3 uppercase">
-          <Link2 className="size-3.5" aria-hidden />
-          Relacionados
-        </h3>
+        <h2 className="silo-section-title">Relacionados</h2>
         <Button size="sm" variant="ghost" icon={linking ? X : Plus} aria-expanded={linking} onClick={() => setLinking((v) => !v)}>
           {linking ? 'Cancelar' : 'Vincular'}
         </Button>
@@ -101,7 +98,7 @@ export function RelatedPanel({ item, initial }: { item: Item; initial: RelatedIt
           {manual.map((r) => (
             <li key={r.item.id} className="group flex items-start gap-2 rounded-lg px-2 py-1.5 hover:bg-hover">
               <div className="min-w-0 flex-1">
-                <span className="mb-0.5 block text-[0.7rem] font-semibold tracking-wide text-warn uppercase">
+                <span className="mb-0.5 block text-[0.75rem] font-medium text-amber">
                   {r.relation ? (r.direction === 'in' ? RELATION_LABELS_IN : RELATION_LABELS)[r.relation] : 'Vínculo'}
                 </span>
                 <RelatedTitle r={r} />

@@ -1,11 +1,13 @@
-import { useDates } from '../components/Dates';
 // Vista Memoria (#biblioteca): explorador de Notas, Docs e Ideas con filtros, nube de etiquetas, orden,
 // lista/grilla y paginación real ("Cargar más").
-import { BookOpen, LayoutGrid, List, Plus, Search, X } from 'lucide-react';
+import { BookOpen, LayoutGrid, List, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { BulkBar, SelectToggle } from '../components/BulkBar';
+import { useDates } from '../components/Dates';
+import { ClearFilters, SearchField, useFilterPanel } from '../components/Filters';
 import { KnowledgeList, LoadMoreFooter, type CardLayout } from '../components/KnowledgeCard';
-import { Button, Empty, ErrorBox, Loading, Pill, Segmented } from '../components/ui';
+import { PagedState } from '../components/LoadState';
+import { Button, cx, Empty, Field, Pill, Segmented } from '../components/ui';
 import { api, qs } from '../lib/api';
 import { useApp, useAsync } from '../lib/app';
 import { usePagedItems } from '../lib/paged';
@@ -83,6 +85,7 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
   const tags = facets.data?.tags ?? [];
   const shownTags = allTags ? tags : tags.slice(0, TAGS_COLLAPSED);
   const filtered = Boolean(dates.active || kind || projectId || tag || q.trim());
+  const filters = useFilterPanel([dates.active, projectId].filter(Boolean).length);
   const visibleIds = paged.items?.map((i) => i.id) ?? [];
   const clear = () => {
     dates.reset();
@@ -96,9 +99,8 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
   return (
     <SelectionContext.Provider value={selection}>
     <div className="flex flex-col gap-4">
-      {dates.controls}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="scroll-x" role="group" aria-label="Tipo">
+        <div className="scroll-x max-w-full" role="group" aria-label="Tipo">
           {KIND_PILLS.map(([k, label]) => (
             <Pill key={k || 'all'} active={kind === k} onClick={() => setKind(k)}>
               {label}
@@ -107,6 +109,20 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
         </div>
         <span className="flex-1" />
         <SelectToggle selection={selection} visibleIds={visibleIds} />
+        <Button size="sm" variant="primary" icon={Plus} onClick={() => openCreateModal({ kind: 'note', ...(projectId && projectId !== 'none' ? { projectId } : {}) })}>
+          Nueva nota
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchField className="flex-1 basis-full sm:basis-40" value={q} onChange={setQ} label="Filtrar por título o resumen" placeholder="Filtrar por título o resumen…" />
+        <select className="input w-auto" aria-label="Orden" value={sort} onChange={(e) => setSort(e.target.value as LibrarySort)}>
+          {SORTS.map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
         <Segmented<CardLayout>
           label="Vista"
           size="sm"
@@ -117,73 +133,43 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
             { value: 'grid', label: <><LayoutGrid className="size-3.5" aria-hidden /><span className="sr-only">Grilla de tarjetas</span></>, title: 'Grilla de tarjetas' },
           ]}
         />
-        <Button size="sm" variant="primary" icon={Plus} onClick={() => openCreateModal({ kind: 'note', ...(projectId && projectId !== 'none' ? { projectId } : {}) })}>
-          Nueva nota
-        </Button>
+        {filters.button}
+        {filtered ? <ClearFilters onClick={clear} /> : null}
       </div>
-
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" aria-hidden />
-          <input
-            type="search"
-            className="input h-9 pl-8"
-            placeholder="Filtrar por título o resumen…"
-            aria-label="Filtrar por título o resumen"
-            maxLength={200}
-            autoComplete="off"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-        </div>
-        <div className="flex gap-2">
-          <select
-            className="input h-9 min-w-0 flex-1 py-0 text-[0.85rem] sm:w-48 sm:flex-none"
-            aria-label="Proyecto"
-            value={projectId}
-            onChange={(e) => {
-              setProjectId(e.target.value);
-              if (location.hash !== '#biblioteca') history.replaceState(null, '', '#biblioteca');
-            }}
-          >
-            <option value="">Todos los proyectos</option>
-            <option value="none">Sin proyecto</option>
-            {visibleProjects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <select className="input h-9 w-auto py-0 text-[0.85rem]" aria-label="Orden" value={sort} onChange={(e) => setSort(e.target.value as LibrarySort)}>
-            {SORTS.map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+      {filters.panel(
+        <>
+          {dates.controls}
+          <Field label="Proyecto">
+            <select
+              className="input"
+              value={projectId}
+              onChange={(e) => {
+                setProjectId(e.target.value);
+                if (location.hash !== '#biblioteca') history.replaceState(null, '', '#biblioteca');
+              }}
+            >
+              <option value="">Todos los proyectos</option>
+              <option value="none">Sin proyecto</option>
+              {visibleProjects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </>,
+      )}
 
       {tags.length || tag ? (
-        <div className="flex flex-wrap items-center gap-1.5" aria-label="Etiquetas" data-testid="tag-cloud">
+        <div role="group" className={cx('items-center gap-1.5', allTags ? 'flex flex-wrap' : 'scroll-x')} aria-label="Etiquetas" data-testid="tag-cloud">
           {shownTags.map((t) => (
-            <button
-              key={t.value}
-              type="button"
-              aria-pressed={tag.toLowerCase() === t.value.toLowerCase()}
-              onClick={() => setTag(tag.toLowerCase() === t.value.toLowerCase() ? '' : t.value)}
-              className={
-                tag.toLowerCase() === t.value.toLowerCase()
-                  ? 'inline-flex h-7 items-center gap-1 rounded-full border border-accent/40 bg-accent/12 px-2.5 text-[0.78rem] font-medium text-accent'
-                  : 'inline-flex h-7 items-center gap-1 rounded-full border border-line px-2.5 text-[0.78rem] text-fg-2 transition-colors hover:border-line-strong hover:text-fg'
-              }
-            >
+            <Pill key={t.value} active={tag.toLowerCase() === t.value.toLowerCase()} onClick={() => setTag(tag.toLowerCase() === t.value.toLowerCase() ? '' : t.value)}>
               #{t.value}
-              <span className="text-fg-3 tabular-nums">{t.count}</span>
-            </button>
+              <span className="tabular-nums opacity-75">{t.count}</span>
+            </Pill>
           ))}
           {tags.length > TAGS_COLLAPSED ? (
-            <button type="button" className="h-7 px-1.5 text-[0.78rem] font-medium text-fg-3 hover:text-fg" onClick={() => setAllTags((v) => !v)}>
+            <button type="button" aria-expanded={allTags} className="min-h-9 shrink-0 px-2 text-[0.8rem] font-medium text-fg-2 hover:text-fg" onClick={() => setAllTags((v) => !v)}>
               {allTags ? 'Ver menos' : `+${tags.length - TAGS_COLLAPSED} más`}
             </button>
           ) : null}
@@ -195,16 +181,7 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
         </div>
       ) : null}
 
-      {filtered ? (
-        <div>
-          <Button size="sm" variant="ghost" icon={X} onClick={clear} data-testid="clear-filters">
-            Limpiar filtros
-          </Button>
-        </div>
-      ) : null}
-
-      {paged.error && !paged.items ? <ErrorBox>{paged.error.message}</ErrorBox> : null}
-      {!paged.items && paged.loading ? <Loading /> : null}
+      <PagedState paged={paged} />
       {paged.items && !paged.items.length ? (
         <Empty icon={BookOpen} title={filtered ? 'Nada coincide con estos filtros' : 'Tu memoria está vacía'}>
           {filtered ? 'Probá con otros filtros o limpialos.' : 'Las notas, docs e ideas que captures aparecen acá.'}

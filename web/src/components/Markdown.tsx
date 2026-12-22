@@ -92,17 +92,21 @@ export const Markdown = memo(function Markdown({ source, onToggleCheckbox, class
   const checkboxLines = useMemo(() => markdownCheckboxLines(source), [source]);
 
   const components = useMemo<Components>(() => {
+    // La vista que contiene el documento ya renderiza el <h1> principal; degradamos un nivel para evitar h1 duplicados.
     const heading =
-      (Tag: 'h1' | 'h2' | 'h3') =>
+      (Tag: 'h2' | 'h3' | 'h4' | 'h5' | 'h6') =>
       ({ node, children }: { node?: unknown; children?: ReactNode }) => {
         const line = (node as HastNode | undefined)?.position?.start.line;
         const id = line !== undefined ? headingIds.get(line) : undefined;
         return <Tag id={id}>{children}</Tag>;
       };
     return {
-      h1: heading('h1'),
-      h2: heading('h2'),
-      h3: heading('h3'),
+      h1: heading('h2'),
+      h2: heading('h3'),
+      h3: heading('h4'),
+      h4: heading('h5'),
+      h5: heading('h6'),
+      h6: heading('h6'),
       a: ({ href, children }) => {
         const safe = safeHref(href);
         if (!safe) return <span className="text-fg-2">{children}</span>;

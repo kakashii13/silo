@@ -41,6 +41,11 @@ export const STATUS_META: Record<EncargoStatus, { label: string; tone: Tone; act
   cancelled: { label: 'Cancelado', tone: 'neutral', active: false },
 };
 
+/** Nota del encargo, salvo cuando solo repite el estado. */
+export function noteOf(e: Pick<EncargoSummary, 'note' | 'status'>): string | null {
+  return e.note && e.status !== 'waiting' && e.note !== STATUS_META[e.status].label ? e.note : null;
+}
+
 export const canCancel = (s: EncargoStatus): boolean => STATUS_META[s].active || s === 'waiting';
 export const canRetry = (s: EncargoStatus): boolean => s === 'failed' || s === 'blocked';
 export const canEdit = (s: EncargoStatus): boolean => s !== 'cancelled';

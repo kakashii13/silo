@@ -60,7 +60,7 @@ export function EncargoForm({ initial, submitLabel, busy, locked, error, onSubmi
         </Field>
       </div>
       <fieldset>
-        <legend className="mb-1.5 text-[0.75rem] font-medium text-fg-3">Características exigidas (opcional)</legend>
+        <legend className="silo-label mb-1.5">Características exigidas (opcional)</legend>
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           {fields.map((f) => (
             <Field key={f.key} label={f.label}>

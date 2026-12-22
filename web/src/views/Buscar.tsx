@@ -1,18 +1,20 @@
+import { SiloAskButton } from '../components/SiloPanel';
 import { Summary } from '../components/Summary';
 import { AnswerFeedback } from '../components/AnswerFeedback';
 import { AskInsights } from '../components/AskInsights';
 import { AskExtras, CombineControls, useCombine } from '../components/CombinedAsk';
-import {WorkspacePanel} from '../components/Station';
+import { WorkspacePanel } from '../components/Station';
 import { useDates } from '../components/Dates';
 // Vista Buscar: búsqueda híbrida (con extractos Deep RAG), Preguntar (RAG con citas) y Recientes.
-import { Loader2, MessageSquareText, Search, SearchX, Sparkles, Archive as Jar } from 'lucide-react';
+import { Archive as Jar, Loader2, MessageSquareText, Search, SearchX, Send, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ItemList } from '../components/ItemCard';
-import { Badge, Empty, ErrorBox, Loading, Pill, SectionHead, Segmented, KIND_ICONS } from '../components/ui';
+import { Badge, Button, Empty, ErrorBox, KIND_ICONS, Loading, Panel, Pill, SectionHead, Segmented } from '../components/ui';
 import { api, qs } from '../lib/api';
 import { useApp } from '../lib/app';
-import { formatWhen } from '../lib/format';
-import { go, openItem } from '../lib/router';
+import { formatWhen, KIND_LABELS, SCOPE_LABELS } from '../lib/format';
+import { go, openItem, projectHref } from '../lib/router';
+import { useSiloContext } from '../lib/silo';
 import type { AskResult, Item, Kind, SearchResult } from '../lib/types';
 
 type Mode = 'search' | 'ask';
@@ -47,7 +49,7 @@ const KIND_FILTERS: Array<[Kind | '', string]> = [
 
 export function Buscar() {
   const dates = useDates('created_at');
-  const { scope, scopeParam, version } = useApp();
+  const { scope, scopeParam, version, projectById } = useApp();
   const mem = searches[scope];
   const [q, setQState] = useState(mem.q);
   const [mode, setModeState] = useState<Mode>(mem.mode);
@@ -152,38 +154,195 @@ export function Buscar() {
     return () => window.removeEventListener(SEARCH_EVENT, sync);
   }, []);
 
+  const queryTrimmed = q.trim();
   const items = results ? (scope === 'all' ? results.data.items : results.data.items.filter((i) => i.scope === scope)) : [];
+  const visibleItems = mode === 'search' ? (queryTrimmed ? (results?.q === queryTrimmed ? items : null) : recent) : null;
+
+  const { ask: askSilo } = useSiloContext(
+    mode === 'search' && visibleItems
+      ? {
+          key: `buscar:search:${scope}:${queryTrimmed ? `q:${queryTrimmed}` : `recientes:${kind || 'all'}`}${dates.active ? `:${dates.key}` : ''}`,
+          area: scope,
+          title: queryTrimmed ? `Búsqueda: ${queryTrimmed}` : 'Recientes',
+          detail: scope === 'all' ? 'Todo' : SCOPE_LABELS[scope],
+          limits: ['Solo analizo los resultados visibles en esta búsqueda, sin consultar el resto de tus notas ni usar IA.'],
+          questions: [
+            {
+              id: 'resumen',
+              label: '¿Qué hay en estos resultados?',
+              keywords: ['resumen', 'cuantos', 'resultado', 'encontre'],
+              answer: () => {
+                if (!visibleItems.length) {
+                  return {
+                    text: 'No hay resultados visibles para resumir.',
+                    facts: [{ label: 'Resultados', value: '0' }],
+                    source: 'Resultados visibles en Buscar',
+                  };
+                }
+                const counts = new Map<Kind, number>();
+                for (const item of visibleItems) counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+                const summary = Array.from(counts.entries())
+                  .map(([k, n]) => `${n} ${KIND_LABELS[k].toLowerCase()}`)
+                  .join(', ');
+                const [first, ...rest] = visibleItems.slice(0, 5).map((i) => ({
+                  label: i.title,
+                  value: KIND_LABELS[i.kind],
+                  href: `#item/${encodeURIComponent(i.id)}`,
+                }));
+                return {
+                  text: `Hay ${visibleItems.length} ${visibleItems.length === 1 ? 'resultado' : 'resultados'}: ${summary}.`,
+                  facts: [first!, ...rest],
+                  source: 'Resultados visibles en Buscar',
+                };
+              },
+            },
+            {
+              id: 'pendientes',
+              label: '¿Hay tareas o recordatorios abiertos?',
+              keywords: ['tarea', 'recordatorio', 'pendiente', 'abierto'],
+              answer: () => {
+                const open = visibleItems.filter((i) => (i.kind === 'task' || i.kind === 'reminder') && i.status !== 'done');
+                if (!open.length) {
+                  return {
+                    text: 'No hay tareas ni recordatorios abiertos entre estos resultados.',
+                    facts: [{ label: 'Revisados', value: String(visibleItems.length) }],
+                    source: 'Resultados visibles en Buscar',
+                  };
+                }
+                const [first, ...rest] = open.slice(0, 5).map((i) => ({
+                  label: i.title,
+                  value: i.due_at ? formatWhen(i.due_at) : KIND_LABELS[i.kind],
+                  href: `#item/${encodeURIComponent(i.id)}`,
+                }));
+                return {
+                  text: `Hay ${open.length} ${open.length === 1 ? 'pendiente abierto' : 'pendientes abiertos'}.`,
+                  facts: [first!, ...rest],
+                  source: 'Resultados visibles en Buscar',
+                };
+              },
+            },
+            {
+              id: 'proyectos',
+              label: '¿De qué proyectos son?',
+              keywords: ['proyecto', 'proyectos', 'agrupar'],
+              answer: () => {
+                if (!visibleItems.length) return null;
+                const byProject = new Map<string, { label: string; count: number; href?: string }>();
+                for (const item of visibleItems) {
+                  const p = item.project_id ? projectById(item.project_id) : null;
+                  const k = p ? p.id : '__none__';
+                  const cur = byProject.get(k);
+                  if (cur) cur.count++;
+                  else
+                    byProject.set(k, {
+                      label: p ? p.name : 'Sin proyecto',
+                      count: 1,
+                      ...(p ? { href: projectHref(p.slug) } : {}),
+                    });
+                }
+                const sorted = Array.from(byProject.values())
+                  .sort((a, b) => b.count - a.count)
+                  .slice(0, 5)
+                  .map((x) => ({ label: x.label, value: String(x.count), ...(x.href ? { href: x.href } : {}) }));
+                const [first, ...rest] = sorted;
+                return first
+                  ? {
+                      text: `Están repartidos en ${byProject.size} ${byProject.size === 1 ? 'grupo' : 'grupos'}.`,
+                      facts: [first, ...rest],
+                      source: 'Resultados visibles en Buscar',
+                    }
+                  : null;
+              },
+            },
+          ],
+        }
+      : mode === 'ask' && answer
+        ? {
+            key: `buscar:ask:${scope}:${answer.question}`,
+            area: scope,
+            title: answer.question,
+            detail: 'Respuesta en Buscar',
+            limits: ['Solo muestro las fuentes citadas en esta respuesta.'],
+            questions: [
+              {
+                id: 'fuentes',
+                label: '¿Qué fuentes usó la respuesta?',
+                keywords: ['fuente', 'cita', 'nota', 'origen'],
+                answer: () => {
+                  if (!answer.sources.length) {
+                    return {
+                      text: 'Esta respuesta no citó ítems locales.',
+                      facts: [{ label: 'Fuentes citadas', value: '0' }],
+                      source: 'Respuesta en Buscar',
+                    };
+                  }
+                  const [first, ...rest] = answer.sources.slice(0, 5).map((s) => ({
+                    label: s.title,
+                    value: KIND_LABELS[s.kind],
+                    href: `#item/${encodeURIComponent(s.id)}`,
+                  }));
+                  return {
+                    text: `Usó ${answer.sources.length} ${answer.sources.length === 1 ? 'fuente' : 'fuentes'}.`,
+                    facts: [first!, ...rest],
+                    source: 'Respuesta en Buscar',
+                  };
+                },
+              },
+            ],
+          }
+        : null,
+  );
 
   return (
     <div className="flex flex-col gap-4">
       {mode !== 'ask' && dates.controls}
       <form
         role="search"
-        className="relative"
+        className="silo-composer"
         onSubmit={(e) => {
           e.preventDefault();
           if (mode === 'ask') void ask();
         }}
       >
-        {mode === 'ask' ? (
-          <MessageSquareText className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-fg-3" aria-hidden />
-        ) : (
-          <Search className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-fg-3" aria-hidden />
-        )}
-        <input
-          ref={inputRef}
-          id="search-input"
-          type="search"
-          autoComplete="off"
-          enterKeyHint={mode === 'ask' ? 'send' : 'search'}
-          aria-label={mode === 'ask' ? 'Pregunta' : 'Buscar'}
-          placeholder={mode === 'ask' ? 'Preguntale a tus notas… (Enter)' : 'Buscar en todo…'}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          className="h-12 w-full rounded-xl border border-line bg-surface pr-4 pl-11 text-[1rem] outline-none placeholder:text-fg-3 focus:border-accent focus:ring-3 focus:ring-accent/20"
-        />
+        <div className="flex items-center gap-2.5">
+          {mode === 'ask' ? (
+            <MessageSquareText className="size-[18px] shrink-0 text-accent" aria-hidden />
+          ) : (
+            <Search className="size-[18px] shrink-0 text-fg-3" aria-hidden />
+          )}
+          <input
+            ref={inputRef}
+            id="search-input"
+            type="search"
+            autoComplete="off"
+            enterKeyHint={mode === 'ask' ? 'send' : 'search'}
+            aria-label={mode === 'ask' ? 'Pregunta' : 'Buscar'}
+            placeholder={mode === 'ask' ? 'Preguntale a tus notas… (Enter)' : 'Buscar en todo…'}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            className="min-w-0 flex-1 bg-transparent py-1 text-[16px] text-fg outline-none placeholder:text-fg-3"
+          />
+          {q ? (
+            <button
+              type="button"
+              aria-label="Limpiar búsqueda"
+              onClick={() => {
+                setQ('');
+                inputRef.current?.focus();
+              }}
+              className="rounded-lg p-1.5 text-fg-3 hover:bg-hover hover:text-fg"
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          ) : null}
+          {mode === 'ask' ? (
+            <Button type="submit" variant="accent" size="sm" icon={Send} loading={asking} disabled={!queryTrimmed || asking || combine.invalid}>
+              Preguntar
+            </Button>
+          ) : null}
+        </div>
       </form>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Segmented<Mode>
           label="Modo"
           value={mode}
@@ -196,24 +355,40 @@ export function Buscar() {
             { value: 'ask', label: <><Sparkles className="size-3.5" aria-hidden />Preguntar (RAG)</> },
           ]}
         />
+        {mode === 'search' && queryTrimmed ? (
+          <Button
+            size="sm"
+            variant="tint"
+            icon={Sparkles}
+            onClick={() => {
+              setMode('ask');
+              void ask(queryTrimmed);
+            }}
+          >
+            Preguntar a Silo
+          </Button>
+        ) : null}
+        {mode === 'search' && visibleItems && visibleItems.length > 0 ? (
+          <SiloAskButton onAsk={() => askSilo('resumen')}>Resumir resultados</SiloAskButton>
+        ) : null}
       </div>
 
       {mode === 'ask' ? (
         <>
-          <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-3">
+          <Panel className="flex flex-col gap-2">
             <CombineControls combine={combine} disabled={asking} />
-            <label className="flex items-start gap-1.5 text-xs text-fg-3">
-              <input type="checkbox" className="mt-0.5" checked={allow} disabled={asking} onChange={(e) => setAllow(e.target.checked)} />
+            <label className="flex min-h-9 cursor-pointer items-start gap-2 text-xs text-fg-3 sm:min-h-0">
+              <input type="checkbox" aria-label="Usar IA esta vez con fuentes externas" className="mt-0.5" checked={allow} disabled={asking} onChange={(e) => setAllow(e.target.checked)} />
               <span>Usar IA esta vez. Envía la pregunta y texto de las fuentes consultadas (incluido Google) al proveedor de IA. Esta opción se aplica a Google y a consultas combinadas. Las preguntas solo sobre notas usan IA automáticamente.</span>
             </label>
-          </div>
+          </Panel>
           <AskPanel answer={answer} asking={asking} error={askError} area={scope} />
         </>
       ) : (
         <>
-          {q.trim() && !dates.active && <WorkspacePanel key={q+scope} term={q.trim()}/>}
+          {queryTrimmed && !dates.active && <WorkspacePanel key={q + scope} term={queryTrimmed} />}
           {error ? <ErrorBox>{error}</ErrorBox> : null}
-          {!q.trim() ? (
+          {!queryTrimmed ? (
             <>
               <div className="scroll-x">
                 {KIND_FILTERS.map(([k, label]) => (
@@ -256,7 +431,7 @@ function AskPanel({ answer, asking, error, area }: { answer: typeof initial.answ
   const byN = new Map(answer.sources.map((s) => [s.n, s]));
   const parts = answer.answer.split(/(\[\d+\])/g);
   return (
-    <div className="rounded-2xl border border-line bg-surface p-5">
+    <Panel>
       <div className="mb-3 text-[0.8rem] font-medium text-fg-3">{answer.question}</div>
       {answer.insights?.length ? <AskInsights insights={answer.insights} area={area} /> : !answer.sources.length ? <Summary text={answer.answer} /> : <div className="text-[0.98rem] leading-relaxed whitespace-pre-wrap text-fg">
         {parts.map((part, i) => {
@@ -293,6 +468,6 @@ function AskPanel({ answer, asking, error, area }: { answer: typeof initial.answ
           </ul>
         </div>
       ) : null}
-    </div>
+    </Panel>
   );
 }

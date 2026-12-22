@@ -79,47 +79,50 @@ export function CaptureModal() {
 
   if (!captureOpen) return null;
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center px-4 pt-[12vh]" data-modal-open>
-      <button type="button" aria-label="Cerrar" className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" onClick={() => setCaptureOpen(false)} />
+    <div className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto px-3 py-3 sm:items-start sm:px-4 sm:py-[12vh]" data-modal-open>
+      <button type="button" aria-label="Cerrar" className="fixed inset-0 bg-black/50 backdrop-blur-[2px]" onClick={() => setCaptureOpen(false)} />
       <form
         role="dialog"
         aria-modal="true"
         aria-labelledby="capture-title"
-        className="relative w-full max-w-xl rounded-2xl border border-line bg-surface p-5 shadow-pop"
+        className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-line bg-surface p-5 shadow-pop sm:max-h-[85dvh]"
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
         }}
       >
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex shrink-0 items-center justify-between">
           <h2 id="capture-title" className="text-[1rem] font-semibold">
             Captura rápida
           </h2>
           <IconButton icon={X} label="Cerrar (Esc)" onClick={() => setCaptureOpen(false)} />
         </div>
-        <textarea
-          ref={taRef}
-          id="capture-text"
-          rows={5}
-          maxLength={20000}
-          required
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void submit();
-            }
-          }}
-          placeholder="Lo que tengas en la cabeza… (ej. w: t: mandar presupuesto el viernes 10hs)"
-          className="input resize-y text-[0.95rem] leading-relaxed"
-        />
-        <p className="mt-2.5 text-[0.78rem] leading-relaxed text-fg-3">
-          Atajos: <code className="font-mono text-fg-2">w:</code> trabajo · <code className="font-mono text-fg-2">p:</code> personal · <code className="font-mono text-fg-2">t:</code> tarea ·{' '}
-          <code className="font-mono text-fg-2">r:</code> recordatorio · <code className="font-mono text-fg-2">i:</code> idea · <code className="font-mono text-fg-2">n:</code> nota ·{' '}
-          <code className="font-mono text-fg-2">d:</code> doc · <code className="font-mono text-fg-2">#privado</code> sin IA externa
-        </p>
-        <div className="mt-4 flex items-center justify-end gap-2">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <textarea
+            ref={taRef}
+            id="capture-text"
+            aria-label="Texto de captura"
+            rows={5}
+            maxLength={20000}
+            required
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+            placeholder="Lo que tengas en la cabeza… (ej. w: t: mandar presupuesto el viernes 10hs)"
+            className="input resize-y text-[16px] leading-relaxed sm:text-[0.95rem]"
+          />
+          <p className="mt-2.5 text-[0.78rem] leading-relaxed text-fg-3">
+            Atajos: <code className="font-mono text-fg-2">w:</code> trabajo · <code className="font-mono text-fg-2">p:</code> personal · <code className="font-mono text-fg-2">t:</code> tarea ·{' '}
+            <code className="font-mono text-fg-2">r:</code> recordatorio · <code className="font-mono text-fg-2">i:</code> idea · <code className="font-mono text-fg-2">n:</code> nota ·{' '}
+            <code className="font-mono text-fg-2">d:</code> doc · <code className="font-mono text-fg-2">#privado</code> sin IA externa
+          </p>
+        </div>
+        <div className="mt-4 flex shrink-0 items-center justify-end gap-2">
           <span className="mr-auto hidden text-[0.75rem] text-fg-3 sm:inline">
             <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd>
           </span>

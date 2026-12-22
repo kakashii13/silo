@@ -10,7 +10,7 @@ export function Mapa() {
   return (
     <div className="h-[calc(100dvh-10.5rem)] min-h-[480px] md:h-[calc(100dvh-7.5rem)]">
       <Suspense fallback={<Loading label="Cargando mapa…" />}>
-        <KnowledgeGraph key={scopeParam || "all"} scope={scopeParam} />
+        <KnowledgeGraph key={scopeParam || 'all'} scope={scopeParam} />
       </Suspense>
     </div>
   );

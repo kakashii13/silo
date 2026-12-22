@@ -1,12 +1,14 @@
-import { useDates } from '../components/Dates';
 // Vista Tareas (#tareas, alias #pendientes): abiertas / hechas, agrupaciones (prioridad, proyecto,
 // fecha, estado), filtros combinables (proyecto, prioridad, persona, etiqueta, texto) y paginación.
-import { ListChecks, PartyPopper, Plus, Search, Settings2, X } from 'lucide-react';
+import { ListChecks, PartyPopper, Plus, Settings2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { BulkBar, SelectToggle } from '../components/BulkBar';
+import { useDates } from '../components/Dates';
+import { ClearFilters, SearchField, useFilterPanel } from '../components/Filters';
 import { ItemList } from '../components/ItemCard';
 import { LoadMoreFooter } from '../components/KnowledgeCard';
-import { Button, Empty, ErrorBox, Loading, Pill, SectionHead, Segmented } from '../components/ui';
+import { PagedState } from '../components/LoadState';
+import { Button, Empty, Field, IconButton, Pill, SectionHead, Segmented } from '../components/ui';
 import { api, qs } from '../lib/api';
 import { useApp, useAsync } from '../lib/app';
 import { dayDiff, itemDate, PRIORITY_LABELS } from '../lib/format';
@@ -153,6 +155,7 @@ export function Tareas() {
   const people = facets.data?.people ?? [];
   const tags = facets.data?.tags ?? [];
   const filtered = Boolean(dates.active || projectId || priority || person || tag || q.trim());
+  const filters = useFilterPanel([dates.active, priority, person, tag].filter(Boolean).length);
   const groups = paged.items ? groupItems(paged.items, groupBy, projectById).filter((g) => g.items.length) : [];
   const showScope = scope === 'all';
   const visibleIds = paged.items?.map((i) => i.id) ?? [];
@@ -160,7 +163,6 @@ export function Tareas() {
   return (
     <SelectionContext.Provider value={selection}>
     <div className="flex flex-col gap-4">
-      {dates.controls}
       <div className="flex flex-wrap items-center gap-2">
         <Segmented<'open' | 'done'>
           label="Estado"
@@ -168,24 +170,11 @@ export function Tareas() {
           onChange={(v) => setDone(v === 'done')}
           options={[
             { value: 'open', label: 'Abiertas' },
-            { value: 'done', label: 'Hechas recientes' },
+            { value: 'done', label: 'Hechas' },
           ]}
         />
-        <label className="inline-flex items-center gap-1.5 text-[0.8rem] text-fg-3">
-          <span className="hidden sm:inline">Agrupar por</span>
-          <select className="input h-8 w-auto py-0 text-[0.82rem]" aria-label="Agrupar por" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
-            {GROUPS.map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
         <span className="flex-1" />
         <SelectToggle selection={selection} visibleIds={visibleIds} />
-        <Button size="sm" variant="ghost" icon={Settings2} onClick={() => setProjectsManagerOpen(true)} title="Gestionar proyectos">
-          <span className="hidden sm:inline">Proyectos</span>
-        </Button>
         <Button
           size="sm"
           variant="primary"
@@ -199,61 +188,36 @@ export function Tareas() {
         </Button>
       </div>
 
-      <div className="scroll-x" role="group" aria-label="Proyecto">
-        <Pill active={projectId === ''} onClick={() => setProjectId('')}>
-          Todos
-        </Pill>
-        <Pill active={projectId === 'none'} onClick={() => setProjectId('none')}>
-          Sin proyecto
-        </Pill>
-        {visibleProjects.map((p) => (
-          <Pill key={p.id} active={projectId === p.id} onClick={() => setProjectId(p.id)}>
-            <span className={`size-1.5 rounded-full ${p.scope === 'work' ? 'bg-work' : 'bg-personal'}`} aria-hidden />
-            {p.name}
+      <div className="flex items-center gap-1">
+        <div className="scroll-x min-w-0 flex-1" role="group" aria-label="Proyecto">
+          <Pill active={projectId === ''} onClick={() => setProjectId('')}>
+            Todos
           </Pill>
-        ))}
+          <Pill active={projectId === 'none'} onClick={() => setProjectId('none')}>
+            Sin proyecto
+          </Pill>
+          {visibleProjects.map((p) => (
+            <Pill key={p.id} active={projectId === p.id} onClick={() => setProjectId(p.id)}>
+              <span className={`size-1.5 rounded-full ${p.scope === 'work' ? 'bg-work' : 'bg-personal'}`} aria-hidden />
+              {p.name}
+            </Pill>
+          ))}
+        </div>
+        <IconButton icon={Settings2} label="Gestionar proyectos" onClick={() => setProjectsManagerOpen(true)} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented<'' | Priority>
-          label="Prioridad"
-          size="sm"
-          value={priority}
-          onChange={setPriority}
-          options={[
-            { value: '', label: 'Todas' },
-            { value: 'high', label: 'Alta' },
-            { value: 'normal', label: 'Normal' },
-            { value: 'low', label: 'Baja' },
-          ]}
-        />
-        <select className="input h-8 w-auto max-w-[11rem] py-0 text-[0.82rem]" aria-label="Persona" value={person} onChange={(e) => setPerson(e.target.value)}>
-          <option value="">Todas las personas</option>
-          {person && !people.some((p) => p.value.toLowerCase() === person.toLowerCase()) ? <option value={person}>{person}</option> : null}
-          {people.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.value} ({p.count})
+        <SearchField className="flex-1 basis-40" value={q} onChange={setQ} label="Filtrar tareas por texto" placeholder="Filtrar…" />
+        <select className="input w-auto" aria-label="Agrupar por" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
+          {GROUPS.map(([v, label]) => (
+            <option key={v} value={v}>
+              {v === 'none' ? label : `Por ${label.toLowerCase()}`}
             </option>
           ))}
         </select>
-        <select className="input h-8 w-auto max-w-[11rem] py-0 text-[0.82rem]" aria-label="Etiqueta" value={tag} onChange={(e) => setTag(e.target.value)}>
-          <option value="">Todas las etiquetas</option>
-          {tag && !tags.some((t) => t.value.toLowerCase() === tag.toLowerCase()) ? <option value={tag}>#{tag}</option> : null}
-          {tags.map((t) => (
-            <option key={t.value} value={t.value}>
-              #{t.value} ({t.count})
-            </option>
-          ))}
-        </select>
-        <div className="relative min-w-[10rem] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" aria-hidden />
-          <input type="search" className="input h-8 py-0 pl-8 text-[0.85rem]" placeholder="Filtrar…" aria-label="Filtrar tareas por texto" maxLength={200} value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
+        {filters.button}
         {filtered ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={X}
+          <ClearFilters
             onClick={() => {
               dates.reset();
               setProjectId('');
@@ -262,14 +226,52 @@ export function Tareas() {
               setTag('');
               setQ('');
             }}
-          >
-            Limpiar
-          </Button>
+          />
         ) : null}
       </div>
+      {filters.panel(
+        <>
+          {dates.controls}
+          <Segmented<'' | Priority>
+            label="Prioridad"
+            size="sm"
+            value={priority}
+            onChange={setPriority}
+            options={[
+              { value: '', label: 'Toda prioridad' },
+              { value: 'high', label: 'Alta' },
+              { value: 'normal', label: 'Normal' },
+              { value: 'low', label: 'Baja' },
+            ]}
+          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Persona">
+              <select className="input" value={person} onChange={(e) => setPerson(e.target.value)}>
+                <option value="">Todas las personas</option>
+                {person && !people.some((p) => p.value.toLowerCase() === person.toLowerCase()) ? <option value={person}>{person}</option> : null}
+                {people.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.value} ({p.count})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Etiqueta">
+              <select className="input" value={tag} onChange={(e) => setTag(e.target.value)}>
+                <option value="">Todas las etiquetas</option>
+                {tag && !tags.some((t) => t.value.toLowerCase() === tag.toLowerCase()) ? <option value={tag}>#{tag}</option> : null}
+                {tags.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    #{t.value} ({t.count})
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        </>,
+      )}
 
-      {paged.error && !paged.items ? <ErrorBox>{paged.error.message}</ErrorBox> : null}
-      {!paged.items && paged.loading ? <Loading /> : null}
+      <PagedState paged={paged} />
       {paged.items && !paged.items.length ? (
         filtered ? (
           <Empty icon={ListChecks} title="Nada coincide con estos filtros" />

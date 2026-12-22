@@ -34,7 +34,7 @@ export const VIEWS: Record<ViewKey, { label: string; title?: string; icon: Lucid
 };
 
 export const DESTINATIONS = ['asistente', 'hoy', 'actividad', 'biblioteca'] as const satisfies readonly ViewKey[];
-const ACCESSES = ['tareas', 'encargos', 'finanzas', 'compras'] as const satisfies readonly ViewKey[];
+const SPACES = ['finanzas', 'compras'] as const satisfies readonly ViewKey[];
 
 /** Vistas agrupadas dentro de un destino: se muestran como pestañas de esa página. */
 const TABS: Partial<Record<ViewKey, Array<{ key: ViewKey; label: string }>>> = {
@@ -42,6 +42,11 @@ const TABS: Partial<Record<ViewKey, Array<{ key: ViewKey; label: string }>>> = {
     { key: 'hoy', label: 'Agenda' },
     { key: 'revisar', label: 'Revisar' },
     { key: 'semanal', label: 'Semanal' },
+  ],
+  actividad: [
+    { key: 'actividad', label: 'Todo' },
+    { key: 'tareas', label: 'Tareas' },
+    { key: 'encargos', label: 'Encargos' },
   ],
   biblioteca: [
     { key: 'biblioteca', label: 'Notas y documentos' },
@@ -67,12 +72,17 @@ export function isAvailable(key: ViewKey, scope: ScopeFilter): boolean {
   return !(VIEWS[key].personalOnly && scope === 'work');
 }
 
-/** Accesos secundarios del ámbito actual. */
-export function accessesFor(scope: ScopeFilter): ViewKey[] {
-  return ACCESSES.filter((k) => isAvailable(k, scope));
+/** Espacios del ámbito actual. En Trabajo todavía no hay ninguno. */
+export function spacesFor(scope: ScopeFilter): ViewKey[] {
+  return SPACES.filter((k) => isAvailable(k, scope));
 }
 
-/** Destino o acceso que se marca como activo para una vista (Mapa → Memoria, Revisar → Hoy). */
+/** Todas las vistas del ámbito, una sola vez cada una: destinos, sus pestañas, espacios y búsqueda. */
+export function allViews(scope: ScopeFilter): ViewKey[] {
+  return [...new Set<ViewKey>([...DESTINATIONS, ...DESTINATIONS.flatMap((d) => tabsFor(d).map((t) => t.key)), ...spacesFor(scope), 'buscar'])];
+}
+
+/** Destino o espacio que se marca como activo para una vista (Mapa → Memoria, Tareas → Actividad). */
 export function sectionOf(key: ViewKey): ViewKey {
   for (const [parent, tabs] of Object.entries(TABS)) if (tabs.some((t) => t.key === key)) return parent as ViewKey;
   return key;

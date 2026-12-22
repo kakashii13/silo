@@ -1,7 +1,7 @@
 // Pantalla de acceso: login por token, aviso de Cloudflare Access vencido o Web App desactivada.
 import { KeyRound, ShieldAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '../components/ui';
+import { Notice, Button } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import type { AuthStatus } from '../lib/types';
 
@@ -50,18 +50,22 @@ export function Login({ auth, message, onLoggedIn }: { auth: AuthStatus | null; 
           <div className="mt-5 flex flex-col gap-2.5">
             <div className="relative">
               <KeyRound className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" aria-hidden />
-              <input ref={inputRef} type="password" className="input h-10 pl-9" autoComplete="current-password" placeholder="Token" aria-label="Token" value={token} onChange={(e) => setToken(e.target.value)} />
+              <input ref={inputRef} type="password" className="input min-h-11 pl-9 text-[16px] sm:text-sm" autoComplete="current-password" placeholder="Token" aria-label="Token" value={token} onChange={(e) => setToken(e.target.value)} />
             </div>
-            <Button type="submit" variant="primary" loading={busy} className="w-full">
+            <Button type="submit" variant="primary" loading={busy} className="min-h-11 w-full">
               Entrar
             </Button>
           </div>
         ) : mode === 'cloudflare' ? (
-          <Button className="mt-5 w-full" icon={ShieldAlert} onClick={() => location.reload()}>
+          <Button className="mt-5 min-h-11 w-full" icon={ShieldAlert} onClick={() => location.reload()}>
             Recargar
           </Button>
         ) : null}
-        {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
+        {error ? (
+          <Notice tone="danger" className="mt-3 text-left">
+            {error}
+          </Notice>
+        ) : null}
       </form>
     </div>
   );

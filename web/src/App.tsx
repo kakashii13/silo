@@ -1,4 +1,3 @@
-import { Google } from './components/Station';
 // Shell de la app: auth fail-closed, sidebar con proyectos (≥768px) / barra inferior + drawer (móvil), topbar y router.
 import {
   Bell,
@@ -19,18 +18,22 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CaptureModal } from './components/CaptureModal';
+import { Configuracion, type SettingsTab } from './components/Configuracion';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateItemModal } from './components/CreateItemModal';
 import { ProjectsManager } from './components/ProjectsManager';
+import { SiloLauncher, SiloPanel } from './components/SiloPanel';
 import { useToast } from './components/Toast';
 import { Button, cx, IconButton, Loading, Segmented } from './components/ui';
 import { api, ApiError, onUnauthorized } from './lib/api';
 import { AppProvider, useApp } from './lib/app';
+import { baseContext, routeKeyOf } from './lib/contexto';
 import { formatWhen } from './lib/format';
-import { accessesFor, DESTINATIONS, sectionOf, shortcutOf, shortcutTarget, tabsFor, titleOf, VIEWS } from './lib/navigation';
+import { DESTINATIONS, sectionOf, shortcutOf, shortcutTarget, spacesFor, tabsFor, titleOf, VIEWS } from './lib/navigation';
 import { go, projectHref, useRoute, type ViewKey } from './lib/router';
+import { SiloProvider } from './lib/silo';
 import { storage } from './lib/storage';
 import type { AuthStatus, Project, ScopeFilter } from './lib/types';
 import { Actividad } from './views/Actividad';
@@ -49,7 +52,6 @@ import { Encargos } from './views/Encargos';
 import { Finanzas } from './views/Finanzas';
 
 // La página de ítem (Markdown/GFM) se carga aparte para mantener liviano el bundle inicial.
-const SystemPanel = lazy(() => import('./components/SystemPanel').then((m) => ({ default: m.SystemPanel })));
 const ItemPage = lazy(() => import('./views/ItemPage').then((m) => ({ default: m.ItemPage })));
 
 const BOTTOM_ITEM = 'relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[0.68rem] font-medium';
@@ -80,7 +82,7 @@ function useTheme(): [Theme, () => void, (t: Theme) => void] {
     const apply = () => {
       const resolved = theme === 'auto' ? (mq.matches ? 'light' : 'dark') : theme;
       document.documentElement.dataset.theme = resolved;
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#09090b' : '#f4f6fa');
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#0b0e15' : '#f7f9fc');
     };
     apply();
     mq.addEventListener('change', apply);
@@ -155,6 +157,7 @@ function isTyping(t: EventTarget | null): boolean {
 }
 
 type Props = { theme: Theme; cycleTheme: () => void };
+type MenuProps = Props & { openSettings: () => void };
 
 function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) => void }) {
   const route = useRoute();
@@ -164,9 +167,9 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
   const activeView: ViewKey | null = route.name === 'item' || route.name === 'proyecto' ? null : route.name;
   const activeSlug = route.name === 'proyecto' ? route.slug : null;
   const section = activeView ? sectionOf(activeView) : null;
-  // Lo que no es un destino (accesos, proyectos, búsqueda) se alcanza desde "Más" en móvil.
+  // Lo que no es un destino (espacios, proyectos, búsqueda) se alcanza desde "Más" en móvil.
   const moreActive = section ? !(DESTINATIONS as readonly ViewKey[]).includes(section) : route.name === 'proyecto';
-  const routeKey = route.name === 'proyecto' ? `proyecto/${route.slug}` : route.name === 'item' ? `item/${route.id}` : route.name === 'encargos' && route.open ? `encargos/${route.open.id}` : route.name;
+  const routeKey = routeKeyOf(route);
   const projectTitle = activeSlug ? (projects.find((p) => p.slug === activeSlug)?.name ?? 'Proyecto') : null;
   const title = projectTitle ?? (section ? titleOf(section) : 'Silo');
 
@@ -229,7 +232,25 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
   }, [captureOpen, setCaptureOpen, openCreateModal, app.scope]);
 
   const settings = useRef<HTMLDialogElement>(null);
-  const [settingsTab, setSettingsTab] = useState<'google' | 'system'>('google');
+  const siloBase = useMemo(
+    () => baseContext(route, { scope: app.scope, projects, projectsLoaded: app.projectsLoaded }, title),
+    [route, app.scope, projects, app.projectsLoaded, title],
+  );
+  const [settingsMounted, setSettingsMounted] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('google');
+  // El acceso de Hoy abre el diálogo directo en Google; el menú lo abre en Preferencias.
+  const openSettings = useCallback(() => {
+    setSettingsTab('preferences');
+    setSettingsMounted(true);
+  }, []);
+  useEffect(() => {
+    const google = () => { setSettingsTab('google'); setSettingsMounted(true); };
+    window.addEventListener('silo:google-settings', google);
+    return () => window.removeEventListener('silo:google-settings', google);
+  }, []);
+  useEffect(() => {
+    if (settingsMounted && !settings.current?.open) settings.current?.showModal();
+  }, [settingsMounted]);
   const wide =
     route.name === 'mapa'
       ? 'max-w-[1400px]'
@@ -238,77 +259,36 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
         : 'max-w-3xl';
 
   return (
-    <div className="min-h-dvh md:pl-60">
+    <SiloProvider routeKey={routeKey} scope={app.scope} base={siloBase}>
+    <div className="silo-shell min-h-dvh md:pl-60">
       <dialog
         id="workspace-settings"
         ref={settings}
-        aria-labelledby="workspace-settings-title"
-        onClose={() => setSettingsTab('google')}
-        className="m-auto max-h-[min(88dvh,46rem)] w-[min(94vw,40rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-4 text-fg backdrop:bg-black/60"
+        aria-modal="true" aria-labelledby="workspace-settings-title"
+        onClose={() => setSettingsMounted(false)}
+        // Los atajos globales de una letra no actúan detrás del diálogo.
+        onKeyDown={(e) => e.stopPropagation()}
+        className="m-auto max-h-[min(88dvh,46rem)] w-[min(94vw,40rem)] overflow-y-auto rounded-2xl border border-line bg-surface p-4 text-fg sm:p-5 backdrop:bg-black/60"
       >
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 id="workspace-settings-title" className="text-base font-semibold">Configuración</h2>
-          <IconButton icon={X} size="sm" label="Cerrar" onClick={() => settings.current?.close()} />
-        </div>
-        <div
-          role="tablist"
-          aria-label="Secciones de configuración"
-          className="mb-3 inline-flex rounded-[10px] border border-line bg-surface-2 p-0.5"
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
-            e.preventDefault();
-            const next = e.key === 'Home' ? 'google' : e.key === 'End' ? 'system' : settingsTab === 'google' ? 'system' : 'google';
-            setSettingsTab(next);
-            document.getElementById(`settings-tab-${next}`)?.focus();
-          }}
-        >
-          {(
-            [
-              ['google', 'Google'],
-              ['system', 'Sistema'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              id={`settings-tab-${key}`}
-              type="button"
-              role="tab"
-              aria-selected={settingsTab === key}
-              aria-controls={`settings-panel-${key}`}
-              tabIndex={settingsTab === key ? 0 : -1}
-              onClick={() => setSettingsTab(key)}
-              className={
-                'h-7 rounded-lg px-3 text-[0.82rem] font-medium transition-colors ' +
-                (settingsTab === key ? 'bg-surface text-fg shadow-sm ring-1 ring-line' : 'text-fg-3 hover:text-fg')
-              }
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div id={`settings-panel-${settingsTab}`} role="tabpanel" aria-labelledby={`settings-tab-${settingsTab}`} tabIndex={0} className="min-w-0 focus-visible:outline-none">
-          {settingsTab === 'google' ? (
-            <Google key={app.scope} />
-          ) : (
-            <Suspense fallback={<Loading label="Cargando sistema…" />}>
-              <SystemPanel />
-            </Suspense>
-          )}
-        </div>
+        {settingsMounted && <Configuracion tab={settingsTab} setTab={setSettingsTab} theme={theme} setTheme={setTheme} onClose={() => settings.current?.close()} />}
       </dialog>
       {/* Sidebar (desktop) */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col overflow-y-auto border-r border-line bg-canvas px-3 py-4 md:flex" aria-label="Navegación principal">
-        <SidebarContent activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} />
+        <SidebarContent activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} openSettings={openSettings} />
       </aside>
 
       {/* Drawer (móvil): contenido del sidebar sin los destinos de la barra inferior */}
-      {drawerOpen ? <MobileDrawer onClose={() => setDrawerOpen(false)} activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} /> : null}
+      {drawerOpen ? <MobileDrawer onClose={() => setDrawerOpen(false)} activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} openSettings={openSettings} /> : null}
 
       <div className="min-w-0">
         {route.name === 'item' ? (
-          <Suspense fallback={<Loading />}>
-            <ItemPage id={route.id} />
-          </Suspense>
+          <>
+            <Suspense fallback={<Loading />}>
+              <ItemPage id={route.id} />
+            </Suspense>
+            {/* La página de ítem trae su propia cabecera: ahí el botón queda flotante. */}
+            <SiloLauncher floating />
+          </>
         ) : (
           <>
             <TopBar title={title} />
@@ -366,11 +346,13 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
       <CreateItemModal />
       {projectsManagerOpen ? <ProjectsManager onClose={() => setProjectsManagerOpen(false)} onArchived={() => undefined} /> : null}
       {paletteOpen ? <CommandPalette key={app.scope} onClose={() => setPaletteOpen(false)} setTheme={setTheme} /> : null}
+      <SiloPanel />
     </div>
+    </SiloProvider>
   );
 }
 
-/** Pestañas de las vistas agrupadas en un destino (Hoy: Agenda, Revisar, Semanal; Memoria: Notas, Mapa). */
+/** Pestañas de las vistas agrupadas en un destino (Hoy: Agenda, Revisar, Semanal; Actividad: Todo, Tareas, Encargos; Memoria: Notas, Mapa). */
 function SectionTabs({ view, reviewCount }: { view: ViewKey; reviewCount: number | null }) {
   const tabs = tabsFor(view);
   if (!tabs.length) return null;
@@ -404,10 +386,11 @@ function ReviewBadge({ count }: { count: number }) {
 }
 
 /** Contenido del sidebar: vistas, acciones rápidas, proyectos con contadores y pie. */
-function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate }: { activeView: ViewKey | null; activeSlug: string | null; onNavigate?: () => void } & Props) {
+function SidebarContent({ activeView, activeSlug, theme, cycleTheme, openSettings, onNavigate }: { activeView: ViewKey | null; activeSlug: string | null; onNavigate?: () => void } & MenuProps) {
   const app = useApp();
   const { scope, projects, unassignedCounts, setCaptureOpen, openCreateModal, setProjectsManagerOpen, setPaletteOpen } = app;
   const ThemeIcon = THEME_META[theme].icon;
+  const spaces = spacesFor(scope);
   const visible = projects.filter((p) => scope === 'all' || p.scope === scope);
   const groups: Array<{ key: string; title: string | null; list: Project[] }> =
     scope === 'all'
@@ -460,8 +443,8 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
       <nav className="flex flex-col gap-0.5" aria-label="Vistas">
         {/* En el drawer móvil los destinos ya están en la barra inferior. */}
         {onNavigate ? null : DESTINATIONS.map(link)}
-        <h2 className="px-2.5 pt-3 pb-1 text-[0.72rem] font-semibold tracking-wider text-fg-3 uppercase">Accesos</h2>
-        {accessesFor(scope).map(link)}
+        {spaces.length ? <h2 className="px-2.5 pt-3 pb-1 text-[0.72rem] font-semibold tracking-wider text-fg-3 uppercase">Espacios</h2> : null}
+        {spaces.map(link)}
       </nav>
       <div className="mt-4 grid grid-cols-[1fr_auto] gap-1.5">
         <Button variant="primary" icon={Sparkles} className="min-w-0 px-3" onClick={after(() => setCaptureOpen(true))} title="Captura con IA (N)">
@@ -523,7 +506,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
       </div>
 
       <div className="flex flex-col gap-2 border-t border-line px-1 pt-3">
-        <Button variant="ghost" icon={Settings2} onClick={after(()=>document.querySelector<HTMLDialogElement>('#workspace-settings')?.showModal())}>Configuración</Button>
+        <Button variant="ghost" icon={Settings2} onClick={after(openSettings)}>Configuración</Button>
         {app.auth.email ? (
           <span className="truncate text-[0.78rem] text-fg-3" title={app.auth.email} data-testid="who">
             {app.auth.email}
@@ -531,6 +514,8 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
         ) : null}
         <div className="flex items-center gap-1">
           <IconButton icon={ThemeIcon} label={THEME_META[theme].label} onClick={cycleTheme} size="sm" />
+          {/* En móvil la cabecera no tiene lugar para los avisos: viven acá. */}
+          {onNavigate ? <SilenceMenu up /> : null}
           {app.auth.mode === 'token' ? (
             <Button size="sm" variant="ghost" icon={LogOut} onClick={() => void app.logout()} className="ml-auto">
               Salir
@@ -542,7 +527,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
   );
 }
 
-function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: ViewKey | null; activeSlug: string | null } & Props) {
+function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: ViewKey | null; activeSlug: string | null } & MenuProps) {
   const panelRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const opener = document.activeElement;
@@ -581,10 +566,10 @@ function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: V
 }
 
 function TopBar({ title }: { title: string }) {
-  const { scope, setScope, setCaptureOpen, setPaletteOpen } = useApp();
+  const { scope, setScope, setPaletteOpen } = useApp();
   return (
     <header className="sticky top-0 z-30 border-b border-line/70 bg-canvas/85 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-2 px-4 md:px-8">
+      <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-1 px-2 sm:gap-2 sm:px-4 md:px-8">
         <h1 className="mr-auto min-w-0 truncate text-[1.15rem] font-semibold tracking-tight">{title}</h1>
         <Segmented<ScopeFilter>
           label="Filtro de ámbito"
@@ -598,14 +583,16 @@ function TopBar({ title }: { title: string }) {
           ]}
         />
         <IconButton icon={Search} label="Buscar" onClick={() => setPaletteOpen(true)} className="md:hidden" data-testid="topbar-palette" />
-        <SilenceMenu />
-        <IconButton icon={Plus} label="Capturar (N)" onClick={() => setCaptureOpen(true)} className="bg-fg text-canvas hover:opacity-90 md:hidden" />
+        <SiloLauncher />
+        <div className="hidden md:block">
+          <SilenceMenu />
+        </div>
       </div>
     </header>
   );
 }
 
-function SilenceMenu() {
+function SilenceMenu({ up }: { up?: boolean }) {
   const { mutedUntil, setMutedUntil } = useApp();
   const { toast, toastError } = useToast();
   const [open, setOpen] = useState(false);
@@ -617,14 +604,19 @@ function SilenceMenu() {
     const onDoc = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // Dentro del menú móvil, Esc cierra primero esta lista y no todo el menú.
+      if (up) e.stopPropagation();
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('mousedown', onDoc);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open]);
+  }, [open, up]);
 
   const set = async (hours: number) => {
     setOpen(false);
@@ -649,7 +641,7 @@ function SilenceMenu() {
         onClick={() => setOpen((v) => !v)}
       />
       {open ? (
-        <div role="menu" className="absolute top-11 right-0 z-50 w-52 rounded-xl border border-line bg-surface p-1 shadow-pop">
+        <div role="menu" className={cx('absolute z-50 w-52 rounded-xl border border-line bg-surface p-1 shadow-pop', up ? 'bottom-11 left-0' : 'top-11 right-0')}>
           <div className="px-2.5 pt-1.5 pb-1.5 text-[0.75rem] text-fg-3">{muted ? `Silenciado hasta ${formatWhen(mutedUntil)}` : 'Avisos activos'}</div>
           {[1, 3, 8, 24].map((h) => (
             <button key={h} type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-2 hover:bg-hover hover:text-fg" onClick={() => void set(h)}>

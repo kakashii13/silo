@@ -2,7 +2,7 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
-import { Badge, Button, ErrorBox, Loading } from './ui';
+import { Badge, Button, ErrorBox, Loading, Meter } from './ui';
 
 type System = {
   at: string;
@@ -97,20 +97,20 @@ const KIND: Record<string, string> = { slot: 'Franja', meeting: 'Reunión' };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="flex min-w-0 flex-col gap-1.5">
-      <h3 className="text-[0.72rem] font-semibold tracking-wider text-fg-3 uppercase">{title}</h3>
+    <section className="flex min-w-0 flex-col gap-2">
+      <h3 className="silo-section-title">{title}</h3>
       {children}
     </section>
   );
 }
 
-function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+function Stat({ label, value, hint, meter }: { label: string; value: ReactNode; hint?: string; meter?: ReactNode }) {
   return (
-    <div className="min-w-0 rounded-xl border border-line bg-surface-2 px-3 py-2">
-      <dt className="text-[0.72rem] text-fg-3">{label}</dt>
-      <dd className="truncate font-medium tabular-nums" title={hint}>
-        {value}
-      </dd>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2.5">
+      <dt className="text-fg-2">{label}</dt>
+      <dd className="font-semibold tabular-nums">{value}</dd>
+      {hint ? <dd className="w-full text-xs text-fg-3 tabular-nums">{hint}</dd> : null}
+      {meter ? <dd className="mt-1 w-full">{meter}</dd> : null}
     </div>
   );
 }
@@ -159,7 +159,7 @@ export function SystemPanel() {
   const aiPartial = data?.ai?.some((r) => r.usd == null || r.unknown > 0);
 
   return (
-    <div className="flex min-w-0 flex-col gap-4 text-sm" aria-busy={busy}>
+    <div className="flex min-w-0 flex-col gap-6 text-sm" aria-busy={busy}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-fg-3" aria-live="polite">
           {data ? `Estado global · ${when(data.at)}` : 'Estado global del servidor'}
@@ -173,7 +173,7 @@ export function SystemPanel() {
       {data ? (
         <>
           <Section title="Servidor">
-            <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <dl className="silo-list">
               <Stat label="Activo" value={uptime(data.uptimeSec)} />
               <Stat label="CPU proceso" value={data.cpuPercent == null ? '—' : `${data.cpuPercent.toFixed(1)} %`} hint="100 % = un núcleo" />
               <Stat label="Memoria" value={bytes(data.rssBytes)} />
@@ -181,6 +181,7 @@ export function SystemPanel() {
                 label="Disco"
                 value={data.disk && used != null ? `${bytes(used)} / ${bytes(data.disk.total)}` : '—'}
                 hint={data.disk ? `${bytes(data.disk.free)} libres` : undefined}
+                meter={data.disk && used != null ? <Meter label="Disco usado" value={used} max={data.disk.total} tone={data.disk.free < data.disk.total * 0.1 ? 'danger' : 'accent'} /> : undefined}
               />
               <Stat label="Base de datos" value={bytes(data.dbBytes)} />
               <Stat
@@ -189,11 +190,6 @@ export function SystemPanel() {
                 hint={data.backups ? `Último: ${when(data.backups.latest)} · retención ${data.backups.retentionDays} d` : undefined}
               />
             </dl>
-            {data.backups ? (
-              <p className="text-[0.78rem] text-fg-3">
-                Último respaldo {when(data.backups.latest)} · retención {data.backups.retentionDays} días
-              </p>
-            ) : null}
           </Section>
 
           <Section title="Servicios">
@@ -209,9 +205,9 @@ export function SystemPanel() {
               ) : null}
             </div>
             {data.google?.length ? (
-              <ul className="flex flex-col gap-1">
+              <ul className="silo-list">
                 {data.google.map((g, i) => (
-                  <li key={i} className="flex flex-wrap items-center gap-1.5">
+                  <li key={i} className="flex flex-wrap items-center gap-1.5 py-2.5">
                     <Badge tone={g.scope}>{g.scope === 'work' ? 'Trabajo' : 'Personal'}</Badge>
                     <span className="text-fg-2">{g.services.join(', ') || 'sin servicios'}</span>
                     <span className="text-[0.75rem] text-fg-3">
@@ -228,6 +224,7 @@ export function SystemPanel() {
 
           <Section title="IA · últimos 30 días">
             <p className="text-xs text-fg-3">Desde la activación, en días UTC. Estimación en USD a precios de referencia, sin descuentos ni cuotas gratuitas.</p>
+            {data.aiBudget ? <Meter label="Límite de IA usado este mes" value={data.aiBudget.spent + data.aiBudget.uncertain} max={data.aiBudget.limitUsd} tone={data.aiBudget.refused ? 'danger' : 'accent'} /> : null}
             {data.aiBudget ? (
               <div className="flex flex-wrap items-center gap-1.5">
                 <Badge tone={data.aiBudget.refused ? 'danger' : data.aiBudget.spent + data.aiBudget.uncertain >= data.aiBudget.limitUsd * 0.8 ? 'warn' : 'ok'}>
@@ -239,7 +236,7 @@ export function SystemPanel() {
             ) : null}
             {data.aiTasks ? (
               <div className="flex flex-col gap-2">
-                <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <dl className="silo-list">
                   <Stat
                     label="Consumo hoy (UTC)"
                     value={costLabel(data.aiTasks.today)}
@@ -288,38 +285,38 @@ export function SystemPanel() {
               </div>
             ) : null}
             {data.ai?.length ? (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[28rem] text-left text-[0.8rem] tabular-nums">
+              <div className="silo-table-wrap" tabIndex={0} role="region" aria-label="Uso de IA por operación">
+                <table className="silo-table min-w-[28rem] tabular-nums">
                   <caption className="sr-only">Uso de IA por operación y modelo</caption>
-                  <thead className="text-fg-3">
+                  <thead>
                     <tr>
-                      <th scope="col" className="py-1 pr-2 font-medium">Operación</th>
-                      <th scope="col" className="py-1 pr-2 font-medium">Modelo</th>
-                      <th scope="col" className="py-1 pr-2 text-right font-medium">Llamadas</th>
-                      <th scope="col" className="py-1 pr-2 text-right font-medium">Tokens</th>
-                      <th scope="col" className="py-1 text-right font-medium">Coste</th>
+                      <th scope="col">Operación</th>
+                      <th scope="col">Modelo</th>
+                      <th scope="col" className="!text-right">Llamadas</th>
+                      <th scope="col" className="!text-right">Tokens</th>
+                      <th scope="col" className="!text-right">Coste</th>
                     </tr>
                   </thead>
                   <tbody>
                     {data.ai.map((r, i) => (
-                      <tr key={i} className="border-t border-line">
-                        <td className="py-1 pr-2">{NAMES[r.operation] ?? r.operation}</td>
-                        <td className="max-w-[10rem] truncate py-1 pr-2 text-fg-2" title={r.model}>{r.model}</td>
-                        <td className="py-1 pr-2 text-right">
+                      <tr key={i}>
+                        <td>{NAMES[r.operation] ?? r.operation}</td>
+                        <td className="max-w-[10rem] truncate text-fg-2" title={r.model}>{r.model}</td>
+                        <td className="text-right">
                           {num.format(r.calls)}
                           {r.errors ? <span className="text-danger"> · {num.format(r.errors)} err</span> : null}
                         </td>
-                        <td className="py-1 pr-2 text-right" title={`Entrada ${num.format(r.input)} · salida ${num.format(r.output)}${r.unknown ? ` · ${num.format(r.unknown)} llamadas sin uso` : ''}`}>
+                        <td className="text-right" title={`Entrada ${num.format(r.input)} · salida ${num.format(r.output)}${r.unknown ? ` · ${num.format(r.unknown)} llamadas sin uso` : ''}`}>
                           {num.format(r.input + r.output)}
                         </td>
-                        <td className="py-1 text-right">{r.usd == null ? <span className="text-fg-3">sin estimación</span> : usd.format(r.usd)}</td>
+                        <td className="text-right">{r.usd == null ? <span className="text-fg-3">sin estimación</span> : usd.format(r.usd)}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr className="border-t border-line-strong font-medium">
-                      <td colSpan={4} className="py-1 pr-2">Total estimado{aiPartial ? ' (parcial)' : ''}</td>
-                      <td className="py-1 text-right">{data.ai.some(r => r.usd != null) ? usd.format(aiTotal ?? 0) : 'Sin estimación'}</td>
+                      <td colSpan={4}>Total estimado{aiPartial ? ' (parcial)' : ''}</td>
+                      <td className="text-right">{data.ai.some(r => r.usd != null) ? usd.format(aiTotal ?? 0) : 'Sin estimación'}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -332,9 +329,9 @@ export function SystemPanel() {
           <div className="grid min-w-0 gap-4 sm:grid-cols-2">
             <Section title="Tareas programadas">
               {data.jobs?.length ? (
-                <ul className="flex flex-col gap-1">
+                <ul className="silo-list">
                   {data.jobs.map((j, i) => (
-                    <li key={i} className="flex min-w-0 items-center gap-2">
+                    <li key={i} className="flex min-w-0 flex-wrap items-center gap-2 py-2.5">
                       <span className="min-w-0 flex-1 truncate" title={j.name}>{NAMES[j.name] ?? j.name}</span>
                       <Badge tone={tone(j.state)}>{STATE[j.state] ?? j.state}</Badge>
                       <time dateTime={j.at} className="shrink-0 text-[0.75rem] text-fg-3">{when(j.at)}</time>
@@ -347,9 +344,9 @@ export function SystemPanel() {
             </Section>
             <Section title="Resúmenes">
               {data.briefs?.length ? (
-                <ul className="flex flex-col gap-1">
+                <ul className="silo-list">
                   {data.briefs.map((b, i) => (
-                    <li key={i} className="flex min-w-0 items-center gap-2">
+                    <li key={i} className="flex min-w-0 flex-wrap items-center gap-2 py-2.5">
                       <span className="min-w-0 flex-1 truncate">
                         {KIND[b.kind] ?? b.kind}
                         {b.attempts > 1 ? <span className="text-fg-3"> · {b.attempts} intentos</span> : null}

@@ -1,12 +1,16 @@
 // Encargos: trabajo delegado que Silo sigue hasta terminarlo o necesitar una decisión. Lista, alta y detalle.
-import { ArrowLeft, Ban, Check, Circle, ClipboardCheck, Loader2, Pencil, Plus, RotateCcw, Send, X } from 'lucide-react';
+import { ArrowLeft, Ban, Check, Circle, ClipboardCheck, FlaskConical, Loader2, Pencil, Plus, RotateCcw, Send, X } from 'lucide-react';
 import { useState } from 'react';
 import { EncargoForm, type EncargoBody } from '../components/EncargoForm';
 import { EncargoResult } from '../components/EncargoResult';
+import { EncargoRow } from '../components/EncargoRow';
+import { LoadError } from '../components/LoadState';
+import { SiloAskButton } from '../components/SiloPanel';
 import { useToast } from '../components/Toast';
-import { Badge, Button, cx, Empty, ErrorBox, Field, Loading, SCOPE_ICONS, SectionHead } from '../components/ui';
+import { Badge, Button, cx, Empty, ErrorBox, Field, Loading, Notice, PageHeader, SCOPE_ICONS, SectionHead } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useApp } from '../lib/app';
+import { encargoContext } from '../lib/contextos';
 import {
   areasFor,
   byUpdated,
@@ -18,6 +22,7 @@ import {
   errorDelay,
   formatPrice,
   NEW_DRAFT,
+  noteOf,
   refreshDelay,
   specLabel,
   STATUS_META,
@@ -31,6 +36,7 @@ import {
 import { formatWhen, SCOPE_LABELS } from '../lib/format';
 import { useLive } from '../lib/live';
 import { go } from '../lib/router';
+import { useSiloContext } from '../lib/silo';
 
 const errorText = (e: unknown): string => (e instanceof Error && e.message ? e.message : 'Algo salió mal');
 
@@ -112,15 +118,15 @@ function ListBody({ areas }: { areas: EncargoArea[] }) {
   }
   return (
     <>
-      {error ? <LoadError message={`${error.message}. Lo que ves puede estar desactualizado.`} onRetry={reload} /> : null}
+      {error ? <LoadError message={`${error.message}.`} stale onRetry={reload} /> : null}
       {data.failed.map((f) => (
         <LoadError key={f.area} message={`No se pudieron cargar los encargos de ${SCOPE_LABELS[f.area]}: ${f.message}`} onRetry={reload} />
       ))}
       {data.items.length ? (
-        <ul className="flex flex-col gap-2.5">
+        <ul className="silo-list">
           {data.items.map((e) => (
             <li key={`${e.area}/${e.id}`}>
-              <EncargoCard encargo={e} />
+              <EncargoRow encargo={e} showScope={areas.length > 1} />
             </li>
           ))}
         </ul>
@@ -130,42 +136,6 @@ function ListBody({ areas }: { areas: EncargoArea[] }) {
         </Empty>
       )}
     </>
-  );
-}
-
-function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <div role="alert">
-      <ErrorBox>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="min-w-0 break-words">{message}</span>
-          <Button size="sm" onClick={onRetry}>
-            Reintentar
-          </Button>
-        </div>
-      </ErrorBox>
-    </div>
-  );
-}
-
-function EncargoCard({ encargo: e }: { encargo: EncargoSummary }) {
-  return (
-    <a href={encargoHref(e)} className="silo-card block rounded-xl p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <span className="min-w-0 flex-1 basis-48 font-medium break-words text-fg">{e.title}</span>
-        <StatusBadge status={e.status} />
-      </div>
-      {e.note ? <p className="mt-1 line-clamp-2 text-[0.85rem] break-words text-fg-2">{e.note}</p> : null}
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.78rem] text-fg-3 tabular-nums">
-        <Badge tone={e.area} icon={SCOPE_ICONS[e.area]}>
-          {SCOPE_LABELS[e.area]}
-        </Badge>
-        <span>
-          {e.stepsDone} de {e.stepsTotal} pasos
-        </span>
-        <span>Actualizado {formatWhen(e.updatedAt)}</span>
-      </div>
-    </a>
   );
 }
 
@@ -192,10 +162,12 @@ function CreateEncargo({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <section aria-label="Nuevo encargo" className="silo-glass rounded-2xl p-4 md:p-5">
-      <h2 className="mb-3 text-base font-semibold">Comparar precios de una MacBook</h2>
+    <section aria-label="Nuevo encargo" className="silo-card rounded-2xl p-4 md:p-5">
+      <h2 className="silo-section-title mb-3">Comparar precios de una MacBook</h2>
       <EncargoForm initial={NEW_DRAFT} submitLabel="Crear encargo" busy={busy} error={error} onSubmit={(b) => void create(b)} onCancel={onClose}>
-        <p className="rounded-xl border border-warn/30 bg-warn/8 px-3 py-2 text-[0.82rem] text-warn">Función en prueba: puede usar ofertas ficticias. Si es así, el resultado lo indica.</p>
+        <Notice tone="warn" icon={FlaskConical}>
+          Función en prueba: puede usar ofertas ficticias. Si es así, el resultado lo indica.
+        </Notice>
         {scope === 'all' ? (
           <Field label="Ámbito">
             <select className="input" value={chosen} onChange={(e) => setChosen(e.target.value as EncargoArea)}>
@@ -227,6 +199,9 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   /** Revisión que se leyó al abrir la edición; null = cerrada. */
   const [editing, setEditing] = useState<number | null>(null);
+  const missing = error instanceof ApiError && error.status === 404;
+  const own = item && !missing && item.id === id && item.area === area ? item : null;
+  const { ask } = useSiloContext(own ? encargoContext(own, Boolean(error)) : null);
 
   const fromActivity = new URLSearchParams(location.hash.split('?')[1]).get('desde') === 'actividad';
   const back = (
@@ -235,7 +210,6 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
       {fromActivity ? 'Actividad' : 'Encargos'}
     </a>
   );
-  const missing = error instanceof ApiError && error.status === 404;
   if (!item || missing) {
     return (
       <div className="flex flex-col gap-4">
@@ -273,18 +247,16 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
   return (
     <div className="flex flex-col gap-5">
       {back}
-      {error ? <LoadError message={`${error.message}. Lo que ves puede estar desactualizado.`} onRetry={reload} /> : null}
+      {error ? <LoadError message={`${error.message}.`} stale onRetry={reload} /> : null}
 
-      <header className="flex flex-col gap-2">
-        <h2 className="text-xl font-semibold break-words">{item.title}</h2>
+      <header>
+        <PageHeader className="!mb-2" eyebrow={`${SCOPE_LABELS[item.area]} / Encargo`} title={item.title} />
         <div className="flex flex-wrap items-center gap-2 text-[0.8rem] text-fg-3" role="status">
           <StatusBadge status={status} />
-          <Badge tone={item.area} icon={SCOPE_ICONS[item.area]}>
-            {SCOPE_LABELS[item.area]}
-          </Badge>
           <span>Actualizado {formatWhen(item.updatedAt)}</span>
         </div>
-        {item.note && item.note !== item.question ? <p className="break-words text-fg-2">{item.note}</p> : null}
+        {/* Al terminar, la nota repite el resumen del resultado. */}
+        {!item.result && noteOf(item) ? <p className="mt-2 break-words text-fg-2">{noteOf(item)}</p> : null}
       </header>
 
       {actionError ? (
@@ -321,12 +293,14 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
             Cancelar encargo
           </Button>
         ) : null}
+        {own ? <SiloAskButton onAsk={() => ask(own.result ? 'barata' : 'estado')}>{own.result ? '¿Cuál es la opción más barata?' : '¿En qué estado está?'}</SiloAskButton> : null}
       </div>
 
+      {item.result ? <EncargoResult result={item.result} /> : null}
       {editing === null ? (
         <Request item={item} />
       ) : (
-        <section aria-label="Editar pedido" className="silo-glass rounded-2xl p-4 md:p-5">
+        <section aria-label="Editar pedido" className="silo-card rounded-2xl p-4 md:p-5">
           <EncargoForm
             initial={toDraft(item.goal, item.constraints)}
             submitLabel="Guardar cambios"
@@ -355,7 +329,6 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
         </section>
       )}
 
-      {item.result ? <EncargoResult result={item.result} /> : null}
       <Steps item={item} />
       <History item={item} />
     </div>
@@ -367,7 +340,7 @@ function AnswerForm({ question, busy, disabled, onSend }: { question: string | n
   const text = answer.trim();
   return (
     <form
-      className="flex flex-col gap-3 rounded-2xl border border-warn/40 bg-warn/8 p-4"
+      className="silo-card flex flex-col gap-3 rounded-2xl !border-warn/40 p-4"
       onSubmit={(e) => {
         e.preventDefault();
         if (text && !disabled) void onSend(text).then((ok) => ok && setAnswer(''));
@@ -416,11 +389,11 @@ function Steps({ item }: { item: Encargo }) {
           {item.stepsDone} de {item.stepsTotal}
         </span>
       </SectionHead>
-      <ol className="flex flex-col gap-3">
+      <ol className="silo-list">
         {item.steps.map((s) => {
           const m = STEP_META[s.status];
           return (
-            <li key={s.key} className="flex items-start gap-2.5">
+            <li key={s.key} className="flex items-start gap-3 py-3">
               <m.icon className={cx('mt-1 size-4 shrink-0', m.className)} aria-hidden />
               <div className="min-w-0">
                 <p className={cx('break-words', s.status === 'pending' && 'text-fg-3')}>{s.title}</p>

@@ -19,14 +19,14 @@ function Warnings({ items }: { items: string[] }) {
   );
 }
 
-function OfferCard({ offer: o, demo }: { offer: RankedOffer; demo: boolean }) {
+function OfferRow({ offer: o, demo }: { offer: RankedOffer; demo: boolean }) {
   const href = safeHref(o.url);
   const specs = Object.entries(o.specs);
   return (
-    <li className="silo-card flex flex-col gap-2 rounded-xl p-3.5">
+    <li className="flex flex-col gap-2 py-3.5">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="min-w-0 flex-1 basis-48">
-          <p className="font-medium break-words text-fg">{o.title}</p>
+          <p className="font-semibold break-words text-fg">{o.title}</p>
           <p className="text-[0.82rem] break-words text-fg-3">{o.store}</p>
         </div>
         <div className="sm:text-right">
@@ -64,9 +64,9 @@ export function EncargoResult({ result }: { result: CompareResult }) {
   const demo = isDemo(result);
   return (
     <section aria-label="Resultado" className="flex flex-col gap-4">
-      <SectionHead title="Resultado">{demo ? <Badge tone="warn">Demo</Badge> : null}</SectionHead>
+      <SectionHead title="Resultado" />
       {demo ? (
-        <div role="note" className="flex items-start gap-2.5 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn">
+        <div role="note" className="flex items-start gap-2.5 rounded-xl border border-warn/30 bg-warn/8 px-3.5 py-2.5 text-sm text-warn">
           <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden />
           <p>
             <strong className="font-semibold">Demostración.</strong> Las ofertas, los precios y las tiendas son ficticios. No los uses para decidir una compra.
@@ -77,13 +77,13 @@ export function EncargoResult({ result }: { result: CompareResult }) {
       <Warnings items={result.warnings} />
       {result.groups.map((g, i) => (
         <div key={i}>
-          <h3 className="mb-2 flex flex-wrap items-center gap-2 text-[0.95rem] font-semibold">
+          <h3 className="flex flex-wrap items-center gap-2 border-b border-line pb-2 text-[0.95rem] font-semibold">
             <span className="min-w-0 break-words">{g.label}</span>
             <Badge>{g.currency}</Badge>
           </h3>
-          <ol className="flex flex-col gap-2.5">
+          <ol className="silo-list">
             {g.offers.map((o, j) => (
-              <OfferCard key={j} offer={o} demo={demo} />
+              <OfferRow key={j} offer={o} demo={demo} />
             ))}
           </ol>
         </div>

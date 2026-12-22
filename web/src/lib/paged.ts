@@ -14,6 +14,8 @@ export type PagedItems = {
   loading: boolean;
   loadingMore: boolean;
   error: Error | null;
+  /** Lo visible corresponde a los filtros pedidos. Mientras se cambia de filtro o de ámbito es false. */
+  current: boolean;
   loadMore: () => void;
 };
 
@@ -72,10 +74,14 @@ export function usePagedItems(params: ItemsQuery, pageSize = 30, enabled = true)
       .finally(() => setLoadingMore(false));
   }, [page, pageSize, loadingMore]);
 
+  // Al cambiar de filtro se conserva lo anterior mientras carga. Si la carga falla no se muestra: es de otra selección.
+  const current = page?.key === key;
+  const shown = page && (current || !error) ? page : null;
   return {
-    items: page?.items,
-    total: page?.total ?? 0,
-    hasMore: page?.hasMore ?? false,
+    items: shown?.items,
+    total: shown?.total ?? 0,
+    hasMore: shown?.hasMore ?? false,
+    current,
     loading,
     loadingMore,
     error,

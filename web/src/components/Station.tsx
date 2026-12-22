@@ -14,8 +14,7 @@ const names = { calendar: 'Agenda', gmail: 'Gmail', drive: 'Drive' };
 type Service = keyof typeof names;
 type Account = { calendarWrite: boolean; gmailWrite: boolean; id: string; email: string; scope: string; services: Service[] };
 type Row = { title: string; date?: string; url?: string };
-const card = 'silo-card min-w-0 rounded-2xl p-4 sm:p-5 flex flex-col gap-3 text-sm';
-const button = 'rounded-xl border border-line bg-surface-2/70 px-3 py-1.5 text-[0.82rem] font-medium text-fg-2 transition-colors hover:border-line-strong hover:bg-hover hover:text-fg disabled:opacity-50';
+import { Button, Field, Panel, Pill } from './ui';
 const post = <T,>(path: string, body: unknown) => api<T>(path, { method: 'POST', body });
 type Recognition = {
   lang: string;
@@ -147,7 +146,7 @@ function Voice() {
     }
   }
   return (
-    <section className={card}>
+    <Panel className="flex min-w-0 flex-col gap-3 text-sm">
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-3xl font-semibold tabular-nums">
@@ -157,12 +156,13 @@ function Voice() {
         </div>
         {Speech && (
           <button
-            className="rounded-full bg-accent/15 p-4 text-accent"
+            type="button"
+            className="grid min-h-11 min-w-11 place-items-center rounded-full bg-accent/15 p-3 text-accent transition-colors hover:bg-accent/25"
             aria-label={listening ? 'Cancelar dictado' : 'Dictar'}
             disabled={busy}
             onClick={() => (listening ? mic.current?.abort() : dictate())}
           >
-            <Mic />
+            <Mic className="size-5" aria-hidden />
           </button>
         )}
       </div>
@@ -174,13 +174,13 @@ function Voice() {
           '¿Cuándo estoy libre hoy?',
           'Correos sin responder esta semana',
         ].map((prompt) => (
-          <button disabled={busy || listening} className={button} key={prompt} onClick={() => setText(prompt)}>
+          <button type="button" disabled={busy || listening} className="silo-chip" key={prompt} onClick={() => setText(prompt)}>
             {prompt}
           </button>
         ))}
       </div>
       <textarea
-        className="input"
+        className="input text-[16px] sm:text-sm"
         rows={2}
         maxLength={1000}
         aria-label="Consulta o captura"
@@ -196,19 +196,20 @@ function Voice() {
       )}
       <div className="flex flex-wrap gap-2">
         <CombineControls combine={combine} disabled={busy} />
-        <label className="w-full text-xs text-fg-3">
-          <input type="checkbox" disabled={busy} checked={allow} onChange={(e) => setAllow(e.target.checked)} /> Resumir con IA esta
-          vez. Envía la consulta, el contexto reciente y texto de las fuentes consultadas al proveedor de IA. Esta opción se aplica a Google y a consultas combinadas. Las preguntas solo sobre notas usan IA automáticamente.
+        <label className="flex min-h-9 w-full cursor-pointer items-start gap-2 text-xs text-fg-3 sm:min-h-0">
+          <input type="checkbox" aria-label="Resumir con IA esta vez" className="mt-0.5" disabled={busy} checked={allow} onChange={(e) => setAllow(e.target.checked)} />
+          <span>Resumir con IA esta vez. Envía la consulta, el contexto reciente y texto de las fuentes consultadas al proveedor de IA. Esta opción se aplica a Google y a consultas combinadas. Las preguntas solo sobre notas usan IA automáticamente.</span>
         </label>
         {['Preguntar', 'Guardar'].map((label, i) => (
-          <button
-            className={button}
+          <Button
+            variant={i === 0 ? 'accent' : 'secondary'}
+            size="sm"
             key={label}
             disabled={!text.trim() || busy || listening || (i === 0 && combine.invalid)}
             onClick={() => submit(i === 0)}
           >
             {label}
-          </button>
+          </Button>
         ))}
       </div>
       {notice && <p role="alert">{notice}</p>}
@@ -219,18 +220,26 @@ function Voice() {
           </summary>
           <fieldset disabled={busy} className="mt-3 flex flex-col gap-3">
             <p className="text-xs text-fg-3">Guardá cifrados los últimos 20 intercambios de este ámbito, incluidas respuestas de Google. El perfil vinculado comparte el historial con Telegram. Las repreguntas usan contexto durante 24 horas.</p>
-            <label><input type="checkbox" checked={saved.enabled} onChange={e=>{
-              const enabled = e.target.checked;
-              if (!enabled && !confirm('¿Desactivar la memoria y borrar el historial guardado de este ámbito?')) return;
-              void updateMemory({action:'preferences',enabled,style:saved.style});
-            }} /> Guardar conversaciones</label>
+            <label className="flex min-h-9 cursor-pointer items-center gap-2 sm:min-h-0">
+              <input
+                type="checkbox"
+                aria-label="Guardar conversaciones"
+                checked={saved.enabled}
+                onChange={e => {
+                  const enabled = e.target.checked;
+                  if (!enabled && !confirm('¿Desactivar la memoria y borrar el historial guardado de este ámbito?')) return;
+                  void updateMemory({ action: 'preferences', enabled, style: saved.style });
+                }}
+              />
+              Guardar conversaciones
+            </label>
             {saved.enabled && <>
-              <label>Estilo de las respuestas con IA
-                <select className="input mt-1" value={saved.style} onChange={e=>void updateMemory({action:'preferences',enabled:true,style:e.target.value})}>
+              <Field label="Estilo de las respuestas con IA">
+                <select className="input mt-1" aria-label="Estilo de las respuestas con IA" value={saved.style} onChange={e => void updateMemory({ action: 'preferences', enabled: true, style: e.target.value })}>
                   <option value="normal">Normal</option><option value="brief">Breve</option><option value="detail">Detallado</option>
                 </select>
-              </label>
-              <button className={button} onClick={()=>void refreshMemory()}>Actualizar historial</button>
+              </Field>
+              <Button size="sm" onClick={() => void refreshMemory()}>Actualizar historial</Button>
             </>}
           </fieldset>
         </details>
@@ -283,8 +292,8 @@ function Voice() {
         </details>
       )}
       {answer && window.speechSynthesis && (
-        <button
-          className={button}
+        <Button
+          size="sm"
           onClick={() => {
             const s = window.speechSynthesis;
             if (s.speaking) return s.cancel();
@@ -293,10 +302,10 @@ function Voice() {
             s.speak(u);
           }}
         >
-          <Volume2 className="inline size-4" /> Leer o detener
-        </button>
+          <Volume2 className="inline size-4" aria-hidden /> Leer o detener
+        </Button>
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -306,16 +315,32 @@ function Permissions({ account }: { account?: Account }) {
     <div className="my-3 flex flex-col gap-2">
       {(Object.keys(names) as Service[]).map(k => (
         <div key={k} className="flex flex-wrap gap-3">
-          <label><input type="checkbox" name="services" value={k} checked={selected.includes(k)}
-            onChange={e => setSelected(e.target.checked ? [...selected, k] : selected.filter(x => x !== k))} /> {names[k]} · lectura</label>
+          <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 sm:min-h-0">
+            <input
+              type="checkbox"
+              name="services"
+              value={k}
+              aria-label={`${names[k]} lectura`}
+              checked={selected.includes(k)}
+              onChange={e => setSelected(e.target.checked ? [...selected, k] : selected.filter(x => x !== k))}
+            />
+            {names[k]} · lectura
+          </label>
           {selected.includes(k) && k !== 'drive' && (
-            <label><input type="checkbox" name={k + 'Write'} defaultChecked={account?.[k === 'calendar' ? 'calendarWrite' : 'gmailWrite']} />
-              {k === 'calendar' ? ' Crear y editar eventos' : ' Guardar borradores'}</label>
+            <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 sm:min-h-0">
+              <input
+                type="checkbox"
+                name={k + 'Write'}
+                aria-label={k === 'calendar' ? 'Crear y editar eventos' : 'Guardar borradores'}
+                defaultChecked={account?.[k === 'calendar' ? 'calendarWrite' : 'gmailWrite']}
+              />
+              {k === 'calendar' ? 'Crear y editar eventos' : 'Guardar borradores'}
+            </label>
           )}
         </div>
       ))}
       <small>El permiso de borradores también permite enviar correos en Google. Silo solo guarda borradores.</small>
-      <button className={button} disabled={!selected.length}>{account ? 'Reconectar con estos permisos' : 'Conectar con Google'}</button>
+      <Button type="submit" size="sm" variant="primary" disabled={!selected.length}>{account ? 'Reconectar con estos permisos' : 'Conectar con Google'}</Button>
     </div>
   );
 }
@@ -335,7 +360,7 @@ function GoogleStatus({ account }: { account: Account }) {
         <div key={service}>{names[service]} · {read === null ? 'Sin verificar' : !read ? 'Reconectar' : write ? 'Lectura y escritura' : 'Lectura'}</div>
       ))}
       {!account.services.length && 'Elegí servicios para volver a conectar esta cuenta.'}
-      <button type="button" className={button} disabled={loading} onClick={() => reload()}>Comprobar permisos</button>
+      <Button type="button" size="sm" disabled={loading} onClick={() => reload()}>Comprobar permisos</Button>
     </div>
   );
 }
@@ -366,7 +391,7 @@ export function Google() {
     }
   }
   return (
-    <section className={card}>
+    <Panel className="flex min-w-0 flex-col gap-3 text-sm">
       <BriefOptions />
       <h2 className="text-base font-semibold">Google Workspace</h2>
       {error?.message}
@@ -407,9 +432,9 @@ export function Google() {
 
           <div className="flex flex-wrap gap-2">
             {account.services.map((k) => (
-              <button
+              <Pill
                 key={k}
-                className={button + (current === k ? ' text-accent bg-accent/10' : '')}
+                active={current === k}
                 onClick={() => {
                   change(k);
                   show(null);
@@ -417,7 +442,7 @@ export function Google() {
                 }}
               >
                 {names[k]}
-              </button>
+              </Pill>
             ))}
           </div>
           <form
@@ -432,13 +457,13 @@ export function Google() {
             }}
           >
             <input
-              className="input min-w-0"
+              className="input min-w-0 text-[16px] sm:text-sm"
               value={query}
               onChange={(e) => search(e.target.value)}
               placeholder="Filtro opcional"
               aria-label="Buscar en Google"
             />
-            <button disabled={!current} className={button}>Consultar</button>
+            <Button type="submit" size="sm" variant="primary" disabled={!current}>Consultar</Button>
           </form>
           <div className="max-h-64 overflow-auto">
             {rows?.map((r, i) => (
@@ -459,8 +484,10 @@ export function Google() {
             ))}
             {rows?.length === 0 && 'Sin resultados'}
           </div>
-          <button
-            className="self-start text-xs text-fg-3"
+          <Button
+            size="sm"
+            variant="danger"
+            className="self-start"
             onClick={() => {
               if (
                 confirm(
@@ -475,7 +502,7 @@ export function Google() {
             }}
           >
             Desconectar cuenta
-          </button>
+          </Button>
         </fieldset>
       )}
       {data?.enabled && (
@@ -511,7 +538,7 @@ export function Google() {
         </details>
       )}
       <div aria-live="polite">{busy ? 'Consultando…' : message}</div>
-    </section>
+    </Panel>
   );
 }
 
@@ -519,21 +546,21 @@ export function Station() {
   return (
     <>
       <div className="flex flex-wrap justify-between gap-2 text-sm">
-        <button
-          className={button}
+        <Button
+          size="sm"
           onClick={() => {
             if (document.fullscreenElement) void document.exitFullscreen();
             else void document.documentElement.requestFullscreen?.();
           }}
         >
           Pantalla completa
-        </button>
-        <button
-          className={button}
-          onClick={() => document.querySelector<HTMLDialogElement>('#workspace-settings')?.showModal()}
+        </Button>
+        <Button
+          size="sm"
+          onClick={() => window.dispatchEvent(new Event('silo:google-settings'))}
         >
           Conexiones y automatizaciones
-        </button>
+        </Button>
       </div>
       <BriefFeed />
       <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -664,17 +691,18 @@ export function WorkspacePanel({ term }: { term?: string }) {
   const [important, filterImportant] = useState(false);
   const search = term !== undefined;
   return (
-    <section className={card}>
+    <Panel className="flex min-w-0 flex-col gap-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong>{search ? 'Resultados de Google' : 'Próximos eventos y pendientes'}</strong>
         {search ? (
-          <button className={button} onClick={() => show(!open)}>
+          <Button size="sm" onClick={() => show(!open)}>
             {open ? 'Ocultar' : 'Buscar también en Google'}
-          </button>
+          </Button>
         ) : (
           <button
+            type="button"
             className="text-xs text-accent"
-            onClick={() => document.querySelector<HTMLDialogElement>('#workspace-settings')?.showModal()}
+            onClick={() => window.dispatchEvent(new Event('silo:google-settings'))}
           >
             Configurar
           </button>
@@ -683,26 +711,26 @@ export function WorkspacePanel({ term }: { term?: string }) {
       {!search && (
         <div className="flex flex-wrap gap-2">
           {(['calendar', 'gmail', 'drive'] as Service[]).map((k) => (
-            <button
+            <Pill
               key={k}
-              className={button + (k === service ? ' bg-accent/10 text-accent' : '')}
+              active={k === service}
               onClick={() => { setExplore(false); select(k); }}
             >
               {k === 'gmail' ? 'Sin leer' : names[k]}
-            </button>
+            </Pill>
           ))}
         </div>
       )}
       {!search && (
-        <button type="button" className={button} onClick={() => setExplore(!explore)} aria-expanded={explore}>
+        <Button type="button" size="sm" onClick={() => setExplore(!explore)} aria-expanded={explore}>
           {explore ? 'Volver a la vista rápida' : 'Explorar Gmail'}
-        </button>
+        </Button>
       )}
       {!search && explore && <MailExplorer key={scope} />}
       {!search && !explore && service === 'gmail' && (
-        <label className="text-xs">
-          <input type="checkbox" checked={important} onChange={(e) => filterImportant(e.target.checked)} /> Solo
-          importantes según Gmail
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs sm:min-h-0">
+          <input type="checkbox" aria-label="Solo importantes según Gmail" checked={important} onChange={(e) => filterImportant(e.target.checked)} />
+          Solo importantes según Gmail
         </label>
       )}
       {(!search ? !explore : open) && (
@@ -712,7 +740,7 @@ export function WorkspacePanel({ term }: { term?: string }) {
           q={term ?? (service === 'gmail' ? 'is:unread in:inbox' + (important ? ' is:important' : '') : '')}
         />
       )}
-    </section>
+    </Panel>
   );
 }
 function Feed({ service, q }: { service: string; q: string }) {
@@ -798,17 +826,16 @@ function CreateGoogle({ account }: { account: Account }) {
           {account.calendarWrite && <option value="event">Evento de una hora</option>}
           {account.gmailWrite && <option value="draft">Borrador sin enviar</option>}
         </select>
-        <input className="input" name="title" required maxLength={200} placeholder="Título o asunto" />
+        <input className="input text-[16px] sm:text-sm" name="title" aria-label="Título o asunto" required maxLength={200} placeholder="Título o asunto" />
         {action === 'event' && (
-          <label>
-            Inicio (hora de este dispositivo)
-            <input required type="datetime-local" name="start" className="input" />
-          </label>
+          <Field label="Inicio (hora de este dispositivo)">
+            <input required type="datetime-local" name="start" aria-label="Inicio (hora de este dispositivo)" className="input" />
+          </Field>
         )}
-        <textarea className="input" name="body" maxLength={8000} placeholder="Contenido" />
-        <button disabled={busy} className={button}>
+        <textarea className="input text-[16px] sm:text-sm" name="body" aria-label="Contenido" maxLength={8000} placeholder="Contenido" />
+        <Button type="submit" size="sm" variant="primary" disabled={busy}>
           Crear en {account.email}
-        </button>
+        </Button>
         <p aria-live="polite">{message}</p>
       </form>
     </details>
@@ -816,14 +843,17 @@ function CreateGoogle({ account }: { account: Account }) {
 }
 
 type Brief = {
-  prefs: { times: string[]; area: string; weekdays: boolean; exclude: boolean; before: boolean; channel: string };
-  feed: { at: string; text: string }[];
+  prefs?: { times?: string[]; area?: string; weekdays?: boolean; exclude?: boolean; before?: boolean; channel?: string };
+  feed?: { at: string; text: string }[];
 };
 function BriefOptions() {
   const { data, error } = useAsync(() => api<Brief>('/briefs'), []);
   const [status, set] = useState('');
-  if (!data) return error ? <p>Automatizaciones no disponibles para este perfil.</p> : null;
-  const p = data.prefs;
+  const p = data?.prefs;
+  if (!data || !p) {
+    return error || data ? <p className="text-sm text-fg-3">Automatizaciones no disponibles para este perfil.</p> : null;
+  }
+  const times = Array.isArray(p.times) ? p.times : [];
   return (
     <details className="rounded-xl border border-line p-3">
       <summary className="cursor-pointer font-semibold">Automatizaciones y correo</summary>
@@ -859,31 +889,31 @@ function BriefOptions() {
               type="time"
               name="time"
               key={i}
-              defaultValue={p.times[i] ?? ''}
+              defaultValue={times[i] ?? ''}
             />
           ))}
         </div>
-        <select className="input" name="channel" defaultValue={p.channel} aria-label="Destino">
+        <select className="input" name="channel" defaultValue={p.channel ?? 'web'} aria-label="Destino">
           <option value="web">Solo en Hoy</option>
           <option value="telegram">Telegram privado</option>
           <option value="both">Hoy y Telegram</option>
         </select>
-        <select className="input" name="area" defaultValue={p.area} aria-label="Ámbito de automatizaciones">
+        <select className="input" name="area" defaultValue={p.area ?? 'all'} aria-label="Ámbito de automatizaciones">
           <option value="all">Todas las cuentas</option>
           <option value="personal">Personal</option>
           <option value="work">Trabajo</option>
         </select>
-        <label>
-          <input type="checkbox" name="weekdays" defaultChecked={p.weekdays} /> Solo lunes a viernes
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 sm:min-h-0">
+          <input type="checkbox" name="weekdays" aria-label="Solo lunes a viernes" defaultChecked={Boolean(p.weekdays)} /> Solo lunes a viernes
         </label>
-        <label>
-          <input type="checkbox" name="before" defaultChecked={p.before} /> Avisar 10 a 15 minutos antes de reuniones
+        <label className="flex min-h-9 cursor-pointer items-center gap-2 sm:min-h-0">
+          <input type="checkbox" name="before" aria-label="Avisar 10 a 15 minutos antes de reuniones" defaultChecked={Boolean(p.before)} /> Avisar 10 a 15 minutos antes de reuniones
         </label>
-        <label>
-          <input type="checkbox" name="exclude" defaultChecked={p.exclude} /> Filtrar promociones, redes y listas tipo
+        <label className="flex min-h-9 cursor-pointer items-start gap-2 sm:min-h-0">
+          <input type="checkbox" name="exclude" aria-label="Filtrar promociones, redes y listas tipo newsletter" defaultChecked={Boolean(p.exclude)} /> Filtrar promociones, redes y listas tipo
           newsletter en consultas y resúmenes
         </label>
-        <button className={button}>Guardar preferencias</button>
+        <Button type="submit" size="sm" variant="primary">Guardar preferencias</Button>
         <p role="status">{status}</p>
       </form>
     </details>
@@ -898,9 +928,9 @@ function BriefFeed() {
     }, 60000);
     return () => clearInterval(t);
   }, [reload]);
-  if (!data?.feed.length) return null;
+  if (!Array.isArray(data?.feed) || !data.feed.length) return null;
   return (
-    <section className={card}>
+    <Panel className="flex min-w-0 flex-col gap-3 text-sm">
       <strong>Últimos avisos</strong>
       {data.feed.map((entry) => (
         <details key={entry.at + entry.text.slice(0, 40)}>
@@ -911,7 +941,7 @@ function BriefFeed() {
           <Summary text={entry.text} />
         </details>
       ))}
-    </section>
+    </Panel>
   );
 }
 function EditMeeting({ row }: { row: WorkspaceRow }) {
@@ -956,21 +986,21 @@ function EditMeeting({ row }: { row: WorkspaceRow }) {
           defaultValue={new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)}
           aria-label="Inicio"
         />
-        <label>
-          Duración en minutos
+        <Field label="Duración en minutos">
           <input
             required
             name="minutes"
             type="number"
             min="5"
             max="1440"
+            aria-label="Duración en minutos"
             className="input"
             defaultValue={(Date.parse(row.end!) - +date) / 60000}
           />
-        </label>
-        <button disabled={busy} className={button}>
+        </Field>
+        <Button type="submit" size="sm" variant="primary" disabled={busy}>
           Guardar en Calendar
-        </button>
+        </Button>
         {message}
       </form>
     </details>
@@ -1028,14 +1058,14 @@ function ReplyDraft({ row }: { row: WorkspaceRow }) {
       ) : (
         <div className="flex flex-col gap-2">
           <textarea
-            className="input"
+            className="input text-[16px] sm:text-sm"
             aria-label="Borrador"
             rows={6}
             value={draft.body}
             onChange={(e) => change({ ...draft, body: e.target.value })}
           />
-          <button
-            className={button}
+          <Button
+            size="sm"
             onClick={() =>
               navigator.clipboard
                 .writeText(draft.body)
@@ -1044,15 +1074,15 @@ function ReplyDraft({ row }: { row: WorkspaceRow }) {
             }
           >
             Copiar
-          </button>
+          </Button>
           {draft.write ? (
-            <button disabled={busy} className={button} onClick={save}>
+            <Button size="sm" variant="primary" disabled={busy} onClick={save}>
               Guardar borrador en Gmail
-            </button>
+            </Button>
           ) : (
             <small>Para guardar en Gmail, autorizá escritura en Configuración.</small>
           )}
-          <button onClick={() => change(undefined)}>Cerrar</button>
+          <Button size="sm" variant="ghost" onClick={() => change(undefined)}>Cerrar</Button>
         </div>
       )}
       <span role="status">{status}</span>

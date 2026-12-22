@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { toLocalInput } from '../lib/format';
+import { Button } from './ui';
 
 export function useDates(initial: string) {
   const [dateField, field] = useState(initial);
@@ -72,7 +73,11 @@ export function useDates(initial: string) {
           </label>
         </>
       )}
-      {preset && <button onClick={reset}>Quitar fecha</button>}
+      {preset && (
+        <Button size="sm" variant="ghost" onClick={reset}>
+          Quitar fecha
+        </Button>
+      )}
     </div>
   );
   return { params, active, controls, reset, key: JSON.stringify(params) };

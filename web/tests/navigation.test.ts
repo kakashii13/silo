@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accessesFor, DESTINATIONS, sectionOf, shortcutOf, shortcutTarget, tabsFor, titleOf, VIEWS } from '../src/lib/navigation';
+import { allViews, DESTINATIONS, sectionOf, shortcutOf, shortcutTarget, spacesFor, tabsFor, titleOf, VIEWS } from '../src/lib/navigation';
 import { parseHash, VIEW_KEYS } from '../src/lib/parseHash';
 
 const ID = '0b8f7a52-6f0e-4a53-9a55-0a4f5f1f2c11';
@@ -32,25 +32,31 @@ describe('navegación', () => {
     expect(DESTINATIONS.map((k) => VIEWS[k].label)).toEqual(['Asistente', 'Hoy', 'Actividad', 'Memoria']);
   });
 
-  it('agrupa Mapa en Memoria y Revisar y Semanal en Hoy', () => {
+  it('agrupa Mapa en Memoria, Revisar y Semanal en Hoy, y Tareas y Encargos en Actividad', () => {
     expect(sectionOf('mapa')).toBe('biblioteca');
     expect(sectionOf('revisar')).toBe('hoy');
     expect(sectionOf('semanal')).toBe('hoy');
-    expect(sectionOf('tareas')).toBe('tareas');
+    for (const k of ['tareas', 'encargos'] as const) expect(sectionOf(k)).toBe('actividad');
+    expect(sectionOf('finanzas')).toBe('finanzas');
+    expect(tabsFor('tareas').map((t) => t.key)).toEqual(['actividad', 'tareas', 'encargos']);
     expect(tabsFor('semanal').map((t) => t.key)).toEqual(['hoy', 'revisar', 'semanal']);
     expect(tabsFor('biblioteca').map((t) => t.key)).toEqual(['biblioteca', 'mapa']);
     expect(tabsFor('asistente')).toEqual([]);
     expect(titleOf('semanal')).toBe('Revisión semanal');
   });
 
-  it('deja cada vista al alcance: destino, acceso, pestaña o buscador', () => {
-    const reachable = new Set([...DESTINATIONS, ...accessesFor('all'), ...DESTINATIONS.flatMap((d) => tabsFor(d).map((t) => t.key)), 'buscar']);
-    expect([...VIEW_KEYS].filter((k) => !reachable.has(k))).toEqual([]);
+  it('deja cada vista al alcance una sola vez', () => {
+    expect([...allViews('all')].sort()).toEqual([...VIEW_KEYS].sort());
+    // Ningún espacio repite un destino ni una pestaña.
+    const grouped = DESTINATIONS.flatMap((d) => [d, ...tabsFor(d).map((t) => t.key)]);
+    expect(spacesFor('all').filter((k) => grouped.includes(k))).toEqual([]);
   });
 
   it('oculta Compras y Finanzas solo en Trabajo', () => {
-    expect(accessesFor('work')).toEqual(['tareas', 'encargos']);
-    for (const s of ['all', 'personal'] as const) expect(accessesFor(s)).toEqual(['tareas', 'encargos', 'finanzas', 'compras']);
+    expect(spacesFor('work')).toEqual([]);
+    expect(allViews('work')).toEqual(expect.arrayContaining(['tareas', 'encargos', 'revisar', 'semanal', 'mapa', 'buscar']));
+    for (const k of ['finanzas', 'compras'] as const) expect(allViews('work')).not.toContain(k);
+    for (const s of ['all', 'personal'] as const) expect(spacesFor(s)).toEqual(['finanzas', 'compras']);
   });
 
   it('mantiene los atajos 1–9 y suma el 0', () => {

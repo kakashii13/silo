@@ -19,9 +19,10 @@ import { useEffect, useRef, useState } from 'react';
 import { AnswerFeedback } from '../components/AnswerFeedback';
 import { AskInsights } from '../components/AskInsights';
 import { AskExtras } from '../components/CombinedAsk';
+import { SiloAskButton } from '../components/SiloPanel';
 import { Summary } from '../components/Summary';
 import { useToast } from '../components/Toast';
-import { Badge, Button, cx, Empty, ErrorBox, KIND_ICONS, Loading, SCOPE_ICONS } from '../components/ui';
+import { Badge, Button, Empty, ErrorBox, KIND_ICONS, Loading, Notice, PageHeader, Panel, Row, SCOPE_ICONS, SectionHead } from '../components/ui';
 import { api, ApiError, qs } from '../lib/api';
 import { useApp } from '../lib/app';
 import {
@@ -45,6 +46,7 @@ import { STATUS_META, type EncargoArea, type EncargoSummary } from '../lib/encar
 import { formatWhen, SCOPE_LABELS } from '../lib/format';
 import { useLive } from '../lib/live';
 import { openItem } from '../lib/router';
+import { useSiloContext } from '../lib/silo';
 import type { AskResult, Item, Overview, Scope } from '../lib/types';
 
 type PendingChoice = {
@@ -346,14 +348,77 @@ export function Asistente() {
     inputRef.current?.focus();
   };
 
+  const nowDate = data ? new Date(data.overview.now || Date.now()) : null;
+  const greeting = nowDate ? greetingForHour(nowDate.getHours()) : '';
+  const scopeLabel = scope === 'all' ? 'Todo' : SCOPE_LABELS[scope];
+  const pendingDecisions = data ? buildPendingDecisions(data.reviewItems, data.encargos) : [];
+  const ongoingEncargos = data ? buildOngoingEncargos(data.encargos) : [];
+
+  const { ask: askSilo } = useSiloContext(
+    data
+      ? {
+          key: `asistente:${scope}`,
+          area: scope,
+          title: 'Asistente',
+          detail: scopeLabel,
+          limits: ['Solo leo decisiones pendientes y encargos visibles en esta pantalla, sin enviar datos a IA.'],
+          questions: [
+            {
+              id: 'atencion',
+              label: '¿Qué necesita mi atención?',
+              keywords: ['atencion', 'pendiente', 'decision', 'revisar'],
+              answer: () => {
+                if (!pendingDecisions.length) {
+                  return {
+                    text: 'No tenés decisiones pendientes en este ámbito.',
+                    facts: [{ label: 'Pendientes', value: '0' }],
+                    source: 'Vista Asistente',
+                  };
+                }
+                const [first, ...rest] = pendingDecisions.slice(0, 5).map((d) => ({
+                  label: d.title,
+                  value: d.statusLabel,
+                  href: d.href,
+                }));
+                return {
+                  text: `Hay ${pendingDecisions.length} ${pendingDecisions.length === 1 ? 'decisión pendiente' : 'decisiones pendientes'}.`,
+                  facts: [first!, ...rest],
+                  source: 'Vista Asistente',
+                };
+              },
+            },
+            {
+              id: 'encargos',
+              label: '¿Qué encargos están en curso?',
+              keywords: ['encargo', 'curso', 'silo', 'progreso'],
+              answer: () => {
+                if (data.encargosUnavailable) return null;
+                if (!ongoingEncargos.length) {
+                  return {
+                    text: 'No hay encargos en curso en este ámbito.',
+                    facts: [{ label: 'En curso', value: '0' }],
+                    source: 'Vista Asistente',
+                  };
+                }
+                const [first, ...rest] = ongoingEncargos.slice(0, 5).map((e) => ({
+                  label: e.title,
+                  value: STATUS_META[e.status].label,
+                  href: encargoHref(e),
+                }));
+                return {
+                  text: `Tenés ${ongoingEncargos.length} ${ongoingEncargos.length === 1 ? 'encargo en curso' : 'encargos en curso'}.`,
+                  facts: [first!, ...rest],
+                  source: 'Vista Asistente',
+                };
+              },
+            },
+          ],
+        }
+      : null,
+  );
+
   if (error && !data) return <ErrorBox>{error.message}</ErrorBox>;
   if (!data) return <Loading label="Cargando asistente…" />;
-
-  const nowDate = new Date(data.overview.now || Date.now());
-  const greeting = greetingForHour(nowDate.getHours());
-  const scopeLabel = scope === 'all' ? 'Todo' : SCOPE_LABELS[scope];
-  const pendingDecisions = buildPendingDecisions(data.reviewItems, data.encargos);
-  const ongoingEncargos = buildOngoingEncargos(data.encargos);
 
   const summaryText =
     pendingDecisions.length === 0
@@ -364,19 +429,12 @@ export function Asistente() {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 pb-4">
-      {/* Cabecera minimalista V2 */}
-      <header className="flex flex-col gap-1">
-        <div className="flex items-center gap-2 text-[0.72rem] font-semibold tracking-[0.12em] text-accent uppercase">
-          <span>{scopeLabel}</span>
-          <span aria-hidden>/</span>
-          <span>Asistente</span>
-        </div>
-        <h1 className="text-[1.65rem] leading-tight font-semibold tracking-tight text-fg sm:text-[1.85rem]">{greeting}</h1>
-        <p className="text-sm text-fg-3">
-          {summaryText}
-          {ongoingEncargos.length > 0 ? ` · ${ongoingEncargos.length} en curso` : ''}
-        </p>
-      </header>
+      <PageHeader
+        level={2}
+        eyebrow={`${scopeLabel} / Asistente`}
+        title={greeting}
+        description={`${summaryText}${ongoingEncargos.length > 0 ? ` · ${ongoingEncargos.length} en curso` : ''}`}
+      />
 
       {/* Entrada única con acento menta */}
       <section aria-label="Entrada única" className="flex flex-col gap-2.5">
@@ -385,11 +443,7 @@ export function Asistente() {
             e.preventDefault();
             void handleSubmit();
           }}
-          style={{
-            background: 'linear-gradient(115deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 72%)',
-            borderColor: 'color-mix(in srgb, var(--accent) 34%, var(--border))',
-          }}
-          className="silo-glass rounded-2xl border p-3.5 transition-colors focus-within:border-accent"
+          className="silo-composer"
         >
           <input
             ref={inputRef}
@@ -413,11 +467,12 @@ export function Asistente() {
               {scopeLabel}
             </span>
             <label
-              className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-fg-3 select-none hover:text-fg-2"
+              className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 text-xs text-fg-3 select-none hover:text-fg-2 sm:min-h-0"
               title="Permite usar IA con Google si la consulta combina fuentes externas. Las capturas #privado nunca se envían."
             >
               <input
                 type="checkbox"
+                aria-label="Permitir usar IA con Google"
                 checked={allowGoogleAI}
                 disabled={asking}
                 onChange={(e) => setAllowGoogleAI(e.target.checked)}
@@ -430,67 +485,47 @@ export function Asistente() {
                   Nueva
                 </Button>
               ) : null}
-              <button
-                type="submit"
-                disabled={asking || busyWrite || !input.trim()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-sm font-semibold text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-45"
-              >
-                {asking || busyWrite ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-3.5" aria-hidden />}
+              <Button type="submit" variant="accent" icon={Send} loading={asking || busyWrite} disabled={asking || busyWrite || !input.trim()}>
                 Enviar
-              </button>
+              </Button>
             </div>
           </div>
         </form>
 
         {/* Atajos reales de capacidades (sin ejemplos ficticios) */}
         <div className="flex flex-wrap items-center gap-1.5" aria-label="Atajos de entrada">
-          <button
-            type="button"
-            onClick={() => prefill('Preguntar: ')}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg-2 transition-colors hover:border-line-strong hover:text-fg"
-          >
+          <button type="button" onClick={() => prefill('Preguntar: ')} className="silo-chip">
             <Sparkles className="size-3 text-accent" aria-hidden />
             Preguntar
           </button>
-          <button
-            type="button"
-            onClick={() => prefill('Nota: ')}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg-2 transition-colors hover:border-line-strong hover:text-fg"
-          >
+          <button type="button" onClick={() => prefill('Nota: ')} className="silo-chip">
             <StickyNote className="size-3 text-fg-3" aria-hidden />
             Guardar nota
           </button>
-          <button
-            type="button"
-            onClick={() => prefill('Tarea: ')}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg-2 transition-colors hover:border-line-strong hover:text-fg"
-          >
+          <button type="button" onClick={() => prefill('Tarea: ')} className="silo-chip">
             <ListTodo className="size-3 text-fg-3" aria-hidden />
             Guardar tarea
           </button>
-          <button
-            type="button"
-            onClick={() => prefill('Encargo: ')}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg-2 transition-colors hover:border-line-strong hover:text-fg"
-          >
+          <button type="button" onClick={() => prefill('Encargo: ')} className="silo-chip">
             <ClipboardCheck className="size-3 text-fg-3" aria-hidden />
             Comparar precios
           </button>
           <button
             type="button"
             onClick={() => prefill('#privado')}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-fg-2 transition-colors hover:border-line-strong hover:text-fg"
+            className="silo-chip"
             title="Marcar captura como privada (sin IA externa)"
           >
             <Lock className="size-3 text-fg-3" aria-hidden />
             #privado
           </button>
+          <SiloAskButton onAsk={() => askSilo('atencion')}>¿Qué necesita atención?</SiloAskButton>
         </div>
       </section>
 
       {/* Desambiguación explícita ante ambigüedad o falta de ámbito */}
       {pendingChoice ? (
-        <section aria-label="Elegir acción" className="silo-card rounded-2xl border-accent/35 p-4">
+        <Panel className="border-accent/35">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="text-xs font-semibold tracking-wider text-accent uppercase">Confirmá qué querés hacer</div>
@@ -501,7 +536,7 @@ export function Asistente() {
               type="button"
               aria-label="Cerrar opciones"
               onClick={() => setPendingChoice(null)}
-              className="rounded-lg p-1 text-fg-3 hover:bg-hover hover:text-fg"
+              className="rounded-lg p-1.5 text-fg-3 hover:bg-hover hover:text-fg"
             >
               <X className="size-4" aria-hidden />
             </button>
@@ -549,59 +584,50 @@ export function Asistente() {
               </Button>
             </div>
           )}
-        </section>
+        </Panel>
       ) : null}
 
       {/* Confirmación de creación reciente */}
       {createdBanner ? (
-        <div role="status" className="silo-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border-ok/35 bg-ok/10 px-4 py-3 text-sm">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <CheckCircle2 className="size-4 shrink-0 text-ok" aria-hidden />
+        <Notice tone="ok" icon={CheckCircle2}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="font-medium text-fg">{createdBanner.title}</div>
               <div className="truncate text-xs text-fg-2">{createdBanner.detail}</div>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {createdBanner.href ? (
-              <a
-                href={createdBanner.href}
-                className="inline-flex items-center gap-1 rounded-xl bg-surface px-3 py-1.5 text-xs font-semibold text-accent hover:bg-hover"
+            <div className="flex items-center gap-2">
+              {createdBanner.href ? (
+                <a
+                  href={createdBanner.href}
+                  className="inline-flex items-center gap-1 rounded-xl bg-surface px-3 py-1.5 text-xs font-semibold text-accent hover:bg-hover"
+                >
+                  {createdBanner.actionLabel ?? 'Abrir'}
+                  <ArrowRight className="size-3.5" aria-hidden />
+                </a>
+              ) : null}
+              <button
+                type="button"
+                aria-label="Cerrar confirmación"
+                onClick={() => setCreatedBanner(null)}
+                className="rounded-lg p-1 text-fg-3 hover:text-fg"
               >
-                {createdBanner.actionLabel ?? 'Abrir'}
-                <ArrowRight className="size-3.5" aria-hidden />
-              </a>
-            ) : null}
-            <button
-              type="button"
-              aria-label="Cerrar confirmación"
-              onClick={() => setCreatedBanner(null)}
-              className="rounded-lg p-1 text-fg-3 hover:text-fg"
-            >
-              <X className="size-3.5" aria-hidden />
-            </button>
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </div>
           </div>
-        </div>
+        </Notice>
       ) : null}
 
       {/* Hilo de pregunta y repregunta */}
       {(turns.length > 0 || asking || askError) ? (
         <section aria-label="Conversación" className="flex flex-col gap-3">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
-              <MessageSquarePlus className="size-4 text-accent" aria-hidden />
-              Conversación
-            </h2>
-            <span className="text-xs text-fg-3">Podés repreguntar arriba</span>
-          </div>
-          <div className="flex flex-col gap-2.5">
+          <SectionHead title="Conversación">
+            <span className="ml-auto text-xs text-fg-3">Podés repreguntar arriba</span>
+          </SectionHead>
+          <div className="silo-thread">
             {turns.map((turn) =>
               turn.role === 'user' ? (
-                <div
-                  key={turn.id}
-                  style={{ background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }}
-                  className="ml-auto max-w-[90%] rounded-2xl rounded-br-sm border border-accent/25 px-4 py-2.5 text-sm whitespace-pre-wrap text-fg"
-                >
+                <div key={turn.id} className="silo-bubble silo-bubble-mine text-sm whitespace-pre-wrap">
                   {turn.text}
                 </div>
               ) : (
@@ -609,7 +635,7 @@ export function Asistente() {
               ),
             )}
             {asking ? (
-              <div className="silo-card flex items-center gap-2 self-start rounded-2xl px-4 py-3 text-sm text-fg-2">
+              <div className="silo-bubble flex items-center gap-2 text-sm text-fg-2">
                 <Loader2 className="size-4 animate-spin text-accent" aria-hidden />
                 Consultando tus fuentes…
               </div>
@@ -620,46 +646,27 @@ export function Asistente() {
       ) : null}
 
       {/* Decisiones pendientes: encargos en espera/error + capturas para revisar */}
-      <section aria-label="Necesitan tu atención" className="flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
-            Necesitan tu atención
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[0.72rem] font-medium text-fg-2 tabular-nums">
-              {pendingDecisions.length}
-            </span>
-          </h2>
+      <section aria-label="Necesitan tu atención" className="flex flex-col gap-2">
+        <SectionHead title="Necesitan tu atención" count={pendingDecisions.length}>
           {data.reviewItems.length > 0 ? (
-            <a href="#revisar" className="text-xs font-medium text-accent hover:underline">
+            <a href="#revisar" className="ml-auto text-xs font-medium text-accent hover:underline">
               Ir a revisar
             </a>
           ) : null}
-        </div>
+        </SectionHead>
 
         {pendingDecisions.length > 0 ? (
-          <ul className="flex flex-col gap-2">
+          <ul className="silo-list">
             {pendingDecisions.map((d) => (
               <li key={`${d.kind}-${d.area}-${d.id}`}>
-                <a
+                <Row
                   href={d.href}
-                  className="silo-card group flex items-center gap-3 rounded-2xl px-3.5 py-3 transition-colors hover:border-line-strong"
-                >
-                  <span
-                    className={cx(
-                      'grid size-9 shrink-0 place-items-center rounded-xl',
-                      d.tone === 'danger' ? 'bg-danger/12 text-danger' : 'bg-warn/12 text-warn',
-                    )}
-                  >
-                    {d.kind === 'encargo' ? <ClipboardCheck className="size-4" aria-hidden /> : <Inbox className="size-4" aria-hidden />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-fg">{d.title}</span>
-                    <span className="mt-0.5 block truncate text-xs text-fg-3">
-                      {SCOPE_LABELS[d.area]} · {d.subtitle}
-                    </span>
-                  </span>
-                  <Badge tone={d.tone}>{d.statusLabel}</Badge>
-                  <ArrowRight className="size-4 shrink-0 text-fg-3 transition-transform group-hover:translate-x-0.5 group-hover:text-fg" aria-hidden />
-                </a>
+                  icon={d.kind === 'encargo' ? ClipboardCheck : Inbox}
+                  tone={d.tone === 'danger' ? 'danger' : 'amber'}
+                  title={d.title}
+                  meta={`${SCOPE_LABELS[d.area]} · ${d.subtitle}`}
+                  trailing={<Badge tone={d.tone}>{d.statusLabel}</Badge>}
+                />
               </li>
             ))}
           </ul>
@@ -671,55 +678,37 @@ export function Asistente() {
       </section>
 
       {/* Encargos en curso */}
-      <section aria-label="En manos de Silo" className="flex flex-col gap-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-semibold text-fg">
-            En manos de Silo
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[0.72rem] font-medium text-fg-2 tabular-nums">
-              {ongoingEncargos.length}
-            </span>
-          </h2>
-          <a href="#encargos" className="text-xs font-medium text-accent hover:underline">
+      <section aria-label="En manos de Silo" className="flex flex-col gap-2">
+        <SectionHead title="En manos de Silo" count={ongoingEncargos.length}>
+          <a href="#encargos" className="ml-auto text-xs font-medium text-accent hover:underline">
             Ver encargos
           </a>
-        </div>
+        </SectionHead>
 
         {data.encargosUnavailable ? (
-          <p className="rounded-2xl border border-line bg-surface px-4 py-3 text-xs text-fg-3">
-            El servicio de encargos no está disponible en este momento.
-          </p>
+          <Panel className="text-xs text-fg-3">El servicio de encargos no está disponible en este momento.</Panel>
         ) : ongoingEncargos.length > 0 ? (
-          <ul className="flex flex-col gap-2">
+          <ul className="silo-list">
             {ongoingEncargos.map((e) => {
               const meta = STATUS_META[e.status];
               return (
                 <li key={`${e.area}-${e.id}`}>
-                  <a
+                  <Row
                     href={encargoHref(e)}
-                    className="silo-card group flex items-center gap-3 rounded-2xl px-3.5 py-3 transition-colors hover:border-line-strong"
-                  >
-                    <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent/12 text-accent">
-                      <Sparkles className="size-4" aria-hidden />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold text-fg">{e.title}</span>
-                      <span className="mt-0.5 block truncate text-xs text-fg-3">
-                        {SCOPE_LABELS[e.area]} · {meta.label}
-                        {e.stepsTotal > 0 ? ` · ${e.stepsDone}/${e.stepsTotal} pasos` : ''}
-                        {e.note ? ` · ${e.note}` : ''}
-                      </span>
-                    </span>
-                    <Badge tone={meta.tone}>{meta.label}</Badge>
-                    <ArrowRight className="size-4 shrink-0 text-fg-3 transition-transform group-hover:translate-x-0.5 group-hover:text-fg" aria-hidden />
-                  </a>
+                    icon={Sparkles}
+                    tone="accent"
+                    title={e.title}
+                    meta={`${SCOPE_LABELS[e.area]} · ${meta.label}${e.stepsTotal > 0 ? ` · ${e.stepsDone}/${e.stepsTotal} pasos` : ''}${e.note ? ` · ${e.note}` : ''}`}
+                    trailing={<Badge tone={meta.tone}>{meta.label}</Badge>}
+                  />
                 </li>
               );
             })}
           </ul>
         ) : (
-          <p className="rounded-2xl border border-dashed border-line px-4 py-3 text-xs text-fg-3">
+          <Empty icon={Sparkles} title="Sin encargos en curso">
             No hay encargos en curso en {scopeLabel.toLowerCase()}.
-          </p>
+          </Empty>
         )}
       </section>
     </div>
@@ -732,7 +721,7 @@ function AssistantTurnCard({ turn }: { turn: ConversationTurn }) {
   const parts = turn.text.split(/(\[\d+\])/g);
 
   return (
-    <article className="silo-card flex flex-col gap-3 rounded-2xl rounded-bl-sm p-4">
+    <article className="silo-bubble flex w-full max-w-full flex-col gap-3">
       <div className="flex items-center gap-1.5 text-xs font-semibold text-accent">
         <Sparkles className="size-3.5" aria-hidden />
         <span>Silo</span>

@@ -91,7 +91,7 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
 
 ## Próximas entregas · 17 de diciembre de 2026
 
-La versión desplegada en Ellie corresponde a fc23583. Pasaron 498 pruebas con PostgreSQL 17. La [auditoría de estabilidad](AUDITORIA-2026-12-17.md) documenta la base de las integraciones.
+La entrega anterior de telemetría correspondía a fc23583. Pasaron 498 pruebas con PostgreSQL 17. La [auditoría de estabilidad](AUDITORIA-2026-12-17.md) documenta la base de las integraciones.
 
 ### Sprint 2.6 · Rendimiento y calidad · Próximo
 
@@ -106,16 +106,23 @@ La versión desplegada en Ellie corresponde a fc23583. Pasaron 498 pruebas con P
 
 ### Navegación de Silo 3
 
-- [x] Cuatro destinos: Asistente (inicio), Hoy, Actividad y Memoria. Revisar y Semanal son pestañas de Hoy; Mapa, de Memoria. Tareas, Encargos, Finanzas y Compras quedan en Accesos, y en móvil dentro de Más.
+- [x] Cuatro destinos: Asistente (inicio), Hoy, Actividad y Memoria. Revisar y Semanal son pestañas de Hoy; Mapa, de Memoria. Tareas y Encargos, de Actividad. Finanzas y Compras quedan en Espacios, y en móvil dentro de Más.
 - [x] Conservar los enlaces anteriores y los atajos 1 a 9. El 0 abre Asistente. Una ruta vacía o desconocida abre Asistente.
 - [x] Integrar Asistente y Actividad con las API existentes. El hilo se conserva mientras se permanece en la vista. Los mensajes privados solo se guardan como nota o tarea.
+- [x] Base visual V3 compartida: tokens, componentes y temas. Ver la [guía](UI-31.md).
+- [x] Llevar a la composición V3 Hoy, Revisar, Semanal, Actividad, Tareas, Encargos, Biblioteca, Mapa, Proyecto e ítem.
+- [x] Panel contextual de Silo, sin IA y con respuestas locales. Ver [contexto 3.1](CONTEXTO-31.md).
+- [x] Registrar la selección de Proyecto, Encargos e ítem en el panel.
+- [x] Finanzas, Compras y Configuración con la composición V3.
+- [x] Selección de Finanzas y Compras en el panel, por mes, categoría y producto. Ver [qué responden](CONTEXTO-31.md#finanzas-y-compras).
+- [x] Asistente, búsqueda, acceso y modales con los componentes compartidos. El panel responde con datos locales de la selección, sin llamadas a proveedores.
 - [ ] Validar en teléfono físico y completar el historial de conversaciones en Memoria.
 
 ### Piloto de encargos · Demo web
 
 - [x] Motor persistente, recuperación tras caídas, cancelación, preguntas, edición y rutas de la API. Migración 012. Ver [Sistema](SISTEMA.md#encargos).
 - [x] Comparador demo integrado en la web. Prueba de creación, aclaración de moneda y resultado con PostgreSQL.
-- [x] Consultar encargos desde Telegram y crear la comparación demo con un pedido inequívoco. En desarrollo local, sin desplegar.
+- [x] Consultar encargos desde Telegram y crear la comparación demo con un pedido inequívoco. Solo local, sin activar en producción.
 - [ ] Responder, corregir y cancelar encargos desde Telegram.
 - [x] Contrato local para delegar un paso en un agente, con adaptador de prueba. Sin conectar. Ver [Sistema](SISTEMA.md#agentes).
 - [ ] Mostrar en Hoy los encargos que necesitan atención y permitir descartar los bloqueados y fallidos.

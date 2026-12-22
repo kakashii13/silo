@@ -578,7 +578,7 @@ describe('Web App · modo token', () => {
     expect(cssRes.headers.get('cache-control')).toContain('immutable');
 
     const sw = await (await app.request('/sw.js')).text();
-    expect(sw).toContain("'silo-shell-v7'");
+    expect(sw).toContain("'silo-shell-v8'");
     expect(sw).toContain("'/api/'");
   });
 

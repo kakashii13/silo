@@ -1,5 +1,6 @@
 // Vista personal de Compras (#compras): paridad funcional completa con Nutrify.
 // Lista, Catálogo (precios manuales, cotizaciones online, candidatos), Despensa/Stock, Tickets (preview/import/delete) y Ajustes/Comercios.
+import { CAJA, Caja } from '../components/Caja';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -24,10 +25,13 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { Badge, Button, cx, Empty, ErrorBox, Loading, Pill, SectionHead, Segmented } from '../components/ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { SiloAskButton } from '../components/SiloPanel';
+import { Badge, Button, cx, Empty, ErrorBox, Field, IconButton, Loading, Notice, PageHeader, Pill, Row, SectionHead, Segmented } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useApp, useAsync } from '../lib/app';
+import { catalogoContext, compareProduct, despensaContext, listaContext, money, offersOf, pendingEstimate, productoContext, qtyText, sizeText, ticketsContext } from '../lib/compras';
+import { useSiloContext } from '../lib/silo';
 import type {
   ComprasAlternativeItem,
   ComprasAlternativesResponse,
@@ -45,29 +49,17 @@ import type {
 
 type Tab = 'lista' | 'catalogo' | 'despensa' | 'tickets' | 'ajustes';
 
-const MONEY_FMT = new Intl.NumberFormat('es-AR', {
-  style: 'currency',
-  currency: 'ARS',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const TAB_TITLES: Record<Tab, string> = {
+  lista: 'Lista de compras',
+  catalogo: 'Catálogo de productos',
+  despensa: 'Despensa',
+  tickets: 'Tickets',
+  ajustes: 'Presupuesto y comercios',
+};
 
-function money(n: number | null | undefined): string {
-  if (n === null || n === undefined || !Number.isFinite(n)) return '—';
-  return MONEY_FMT.format(n);
-}
-
-function qtyText(qty: number, unit: 'kg' | 'u'): string {
-  const formatted = Number.isInteger(qty) ? String(qty) : qty.toLocaleString('es-AR', { maximumFractionDigits: 3 });
-  return `${formatted} ${unit}`;
-}
-
-function sizeText(p: Pick<ComprasProduct, 'weighted' | 'size_value' | 'size_unit'>): string | null {
-  if (p.weighted) return 'por kg';
-  if (!p.size_value || !p.size_unit) return null;
-  if (p.size_unit === 'g' && p.size_value >= 1000) return `${+(p.size_value / 1000).toFixed(2)} kg`;
-  if (p.size_unit === 'ml' && p.size_value >= 1000) return `${+(p.size_value / 1000).toFixed(2)} l`;
-  return `${p.size_value} ${p.size_unit}`;
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function norm(s: string): string {
@@ -77,9 +69,6 @@ function norm(s: string): string {
     .toLowerCase();
 }
 
-const inputCls =
-  'h-9 rounded-xl border border-line bg-surface-2 px-3 text-sm text-fg outline-none focus:border-accent placeholder:text-fg-3';
-const labelCls = 'block text-[0.75rem] font-medium text-fg-2 mb-1';
 
 export function Compras() {
   const { scope, setScope } = useApp();
@@ -98,6 +87,9 @@ export function Compras() {
   const [editingProductId, setEditingProductId] = useState<number | null>(null);
   const [creatingProduct, setCreatingProduct] = useState(false);
   const [altItem, setAltItem] = useState<ComprasListItem | null>(null);
+  // undefined = todavía no se eligió: se abre el primero. null = la persona cerró el detalle.
+  const [listChoice, setListChoice] = useState<number | null | undefined>(undefined);
+  const [catalogChoice, setCatalogChoice] = useState<number | null>(null);
 
   const isWorkScope = scope === 'work';
 
@@ -132,6 +124,23 @@ export function Compras() {
       return tokens.every((t) => hay.includes(t));
     });
   }, [data, q, category, storeFilter]);
+
+  const listItem = data?.list.items.find((i) => i.id === listChoice) ?? (listChoice === null ? undefined : data?.list.items.find((i) => !i.checked) ?? data?.list.items[0]);
+  const catalogProduct = filteredCatalog.find((p) => p.id === catalogChoice);
+  // La despensa registra su propio contexto: sus datos se cargan aparte.
+  const context =
+    isWorkScope || !data || error || tab === 'despensa'
+      ? null
+      : tab === 'catalogo'
+        ? catalogProduct
+          ? productoContext(catalogProduct, data, 'catalogo')
+          : catalogoContext(filteredCatalog, [q.trim(), category, storeFilter], data.stores)
+        : tab === 'tickets'
+          ? ticketsContext(data, todayIso())
+          : tab === 'lista' && listItem
+            ? productoContext(listItem.product, data, 'lista')
+            : listaContext(data);
+  const { ask } = useSiloContext(context);
 
   const toggleTicket = async (t: ComprasTicketSummary) => {
     if (selectedTicketId === t.id) {
@@ -186,61 +195,49 @@ export function Compras() {
 
   if (!data) return null;
 
+  const feedback = actionError ? (
+    <ErrorBox>{actionError}</ErrorBox>
+  ) : actionMsg ? (
+    <Notice icon={Check}>
+      <div className="flex items-center justify-between gap-2">
+        <span>{actionMsg}</span>
+        <IconButton size="sm" icon={X} label="Cerrar aviso" onClick={() => setActionMsg(null)} />
+      </div>
+    </Notice>
+  ) : null;
+  // Los avisos de la vista quedan detrás del modal: se repiten adentro.
+  const openModal = (open: () => void) => () => {
+    setActionError(null);
+    setActionMsg(null);
+    open();
+  };
+
   return (
     <div className="space-y-5" data-testid="compras-view">
-      {/* Cabecera */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="personal" icon={Home}>
-            Personal
-          </Badge>
-          {data.summary.staleCount > 0 ? (
-            <Badge tone="warn" icon={AlertTriangle}>
-              {data.summary.staleCount} precio{data.summary.staleCount === 1 ? '' : 's'} &gt;30 días
-            </Badge>
-          ) : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Segmented<Tab>
-            label="Secciones de Compras"
-            size="sm"
-            value={tab}
-            onChange={(next) => {
-              setTab(next);
-              setActionError(null);
-              setActionMsg(null);
-            }}
-            options={[
-              { value: 'lista', label: `Lista (${data.summary.listItems})` },
-              { value: 'catalogo', label: `Catálogo (${data.summary.products})` },
-              { value: 'despensa', label: 'Despensa' },
-              { value: 'tickets', label: `Tickets (${data.summary.tickets})` },
-              { value: 'ajustes', label: 'Ajustes' },
-            ]}
-          />
-          <Button size="sm" variant="ghost" icon={RefreshCw} loading={loading} onClick={reload}>
-            Actualizar
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Personal / Espacios"
+        title={TAB_TITLES[tab]}
+        actions={<IconButton icon={RefreshCw} label="Actualizar" disabled={loading} onClick={reload} />}
+      />
+      <Segmented<Tab>
+        label="Secciones de Compras"
+        size="sm"
+        value={tab}
+        onChange={(next) => {
+          setTab(next);
+          setActionError(null);
+          setActionMsg(null);
+        }}
+        options={[
+          { value: 'lista', label: `Lista (${data.summary.listItems})` },
+          { value: 'catalogo', label: `Catálogo (${data.summary.products})` },
+          { value: 'despensa', label: 'Despensa' },
+          { value: 'tickets', label: `Tickets (${data.summary.tickets})` },
+          { value: 'ajustes', label: 'Ajustes' },
+        ]}
+      />
 
-      {actionError ? <ErrorBox>{actionError}</ErrorBox> : null}
-      {actionMsg ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-ok/30 bg-ok/10 px-3.5 py-2 text-sm text-ok">
-          <span>{actionMsg}</span>
-          <button type="button" onClick={() => setActionMsg(null)} aria-label="Cerrar aviso">
-            <X className="size-4" />
-          </button>
-        </div>
-      ) : null}
-
-      {/* Tarjetas resumen */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <StatCard label="En lista" value={String(data.summary.listItems)} hint={data.list.comparison.best ? money(data.list.comparison.best.total) : 'Sin cotizar'} />
-        <StatCard label="Catálogo" value={String(data.summary.products)} hint={`${data.categories.length} categorías`} />
-        <StatCard label="Tickets" value={String(data.summary.tickets)} hint={money(data.summary.ticketsTotal)} />
-        <StatCard label="Tiendas" value={String(data.summary.stores)} hint={data.list.comparison.best?.label ?? 'Sin escenario'} />
-      </div>
+      {feedback}
 
       {tab === 'lista' ? (
         <ListaPanel
@@ -248,7 +245,11 @@ export function Compras() {
           onReload={reload}
           onNotify={notify}
           onError={fail}
-          onOpenAlternatives={setAltItem}
+          onOpenAlternatives={(i) => openModal(() => setAltItem(i))()}
+          onManage={(id) => openModal(() => setEditingProductId(id))()}
+          selected={listItem ?? null}
+          onSelect={setListChoice}
+          onAsk={ask}
         />
       ) : null}
 
@@ -262,8 +263,11 @@ export function Compras() {
           setCategory={setCategory}
           storeFilter={storeFilter}
           setStoreFilter={setStoreFilter}
-          onCreate={() => setCreatingProduct(true)}
-          onEdit={(p) => setEditingProductId(p.id)}
+          onCreate={openModal(() => setCreatingProduct(true))}
+          onEdit={(p) => openModal(() => setEditingProductId(p.id))()}
+          selected={catalogProduct ?? null}
+          onSelect={setCatalogChoice}
+          onAsk={ask}
           onAddToList={async (p) => {
             try {
               await api('/compras/list', { method: 'POST', body: { product_id: p.id, qty: 1 } });
@@ -297,6 +301,7 @@ export function Compras() {
           onError={fail}
         />
       ) : null}
+      {tab === 'tickets' && data.tickets.length ? <SiloAskButton onAsk={() => ask('variacion')}>¿Compré por más que el mes anterior?</SiloAskButton> : null}
 
       {tab === 'ajustes' ? (
         <AjustesPanel
@@ -310,6 +315,7 @@ export function Compras() {
 
       {creatingProduct ? (
         <CreateProductModal
+          feedback={feedback}
           stores={data.stores}
           families={families ?? []}
           onClose={() => setCreatingProduct(false)}
@@ -324,6 +330,7 @@ export function Compras() {
 
       {editingProductId != null ? (
         <ProductDetailModal
+          feedback={feedback}
           productId={editingProductId}
           stores={data.stores}
           families={families ?? []}
@@ -336,6 +343,7 @@ export function Compras() {
 
       {altItem ? (
         <AlternativesModal
+          feedback={feedback}
           item={altItem}
           onClose={() => setAltItem(null)}
           onSubstituted={() => {
@@ -350,18 +358,6 @@ export function Compras() {
   );
 }
 
-function StatCard({ label, value, hint }: { label: string; value: string; hint: string }) {
-  return (
-    <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5">
-      <div className="text-[0.72rem] font-medium tracking-wide text-fg-3 uppercase">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold text-fg tabular-nums">{value}</div>
-      <div className="truncate text-[0.76rem] text-fg-3 tabular-nums" title={hint}>
-        {hint}
-      </div>
-    </div>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Lista
 // ---------------------------------------------------------------------------
@@ -372,13 +368,22 @@ function ListaPanel({
   onNotify,
   onError,
   onOpenAlternatives,
+  onManage,
+  selected,
+  onSelect,
+  onAsk,
 }: {
   data: ComprasOverview;
   onReload: () => void;
   onNotify: (m: string) => void;
   onError: (e: unknown) => void;
   onOpenAlternatives: (item: ComprasListItem) => void;
+  onManage: (productId: number) => void;
+  selected: ComprasListItem | null;
+  onSelect: (itemId: number | null) => void;
+  onAsk: (id: string) => void;
 }) {
+  const pending = pendingEstimate(data);
   const { list, catalog, stores } = data;
   const best = list.comparison.best;
   const [addProdId, setAddProdId] = useState('');
@@ -413,83 +418,66 @@ function ListaPanel({
 
   return (
     <div className="space-y-5">
-      {/* Escenario óptimo y presupuesto */}
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="rounded-2xl border border-line bg-surface p-4">
-          <SectionHead title="Escenario sugerido" />
-          {best ? (
-            <div className="space-y-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-semibold text-fg">{best.label}</span>
-                <span className="text-lg font-semibold text-accent tabular-nums">{money(best.total)}</span>
-              </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[0.8rem] text-fg-2 tabular-nums">
-                <span>Productos: {money(best.products)}</span>
-                <span>Envío: {money(best.shipping)}</span>
-                {list.comparison.savingVsCoto > 0 ? (
-                  <span className="font-medium text-ok">Ahorro vs COTO: {money(list.comparison.savingVsCoto)}</span>
-                ) : null}
-              </div>
-              {best.warnings.length > 0 ? (
-                <div className="space-y-1 pt-1">
-                  {best.warnings.map((w) => (
-                    <div key={w} className="flex items-start gap-1.5 text-[0.78rem] text-warn">
-                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                      <span>{w}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <p className="text-sm text-fg-3">Todavía no hay precios suficientes para comparar escenarios.</p>
-          )}
-        </div>
+      <Caja mint>
+        <p className="text-xs text-fg-3">
+          Lista pendiente · {pending.count} {pending.count === 1 ? 'producto' : 'productos'}
+        </p>
+        <div className="silo-amount">{pending.priced || !pending.count ? money(pending.amount) : 'Sin estimación'}</div>
+        <p className="text-xs text-fg-3">
+          {best ? `Estimado con precios guardados en ${best.label}, sin envío` : 'No hay precios suficientes para cubrir la lista con un comercio o una combinación'}
+        </p>
+        {pending.unpriced && best ? <p className="mt-1 text-xs text-warn">{pending.unpriced === 1 ? 'Falta el precio de 1 producto' : `Faltan los precios de ${pending.unpriced} productos`}, sin sumar</p> : null}
+        {list.staleCount ? <p className="mt-1 text-xs text-warn">{list.staleCount === 1 ? '1 precio tiene' : `${list.staleCount} precios tienen`} más de 30 días</p> : null}
+      </Caja>
 
-        {list.budget ? (
-          <div className="rounded-2xl border border-line bg-surface p-4">
-            <SectionHead title="Presupuesto mensual" />
-            <div className="space-y-1.5 text-[0.84rem]">
-              <div className="flex justify-between tabular-nums">
-                <span className="text-fg-2">Presupuesto</span>
-                <span className="font-medium text-fg">{money(list.budget.budget)}</span>
-              </div>
-              <div className="flex justify-between tabular-nums">
-                <span className="text-fg-2">Frescos ({list.budget.weeks} sem.)</span>
-                <span className="text-fg-2">{money(list.budget.fresh)}</span>
-              </div>
-              <div className="flex justify-between tabular-nums">
-                <span className="text-fg-2">Lista actual</span>
-                <span className="text-fg-2">{money(list.budget.list)}</span>
-              </div>
-              <div className="flex justify-between border-t border-line pt-1.5 font-medium tabular-nums">
-                <span className="text-fg">Saldo estimado</span>
-                <span className={list.budget.remaining >= 0 ? 'text-ok' : 'text-danger'}>{money(list.budget.remaining)}</span>
-              </div>
-            </div>
+      {!list.items.length ? (
+        <Empty icon={ShoppingCart} title="Lista de compras vacía">
+          <p>Agregá productos desde el selector de abajo o completá los faltantes desde la despensa.</p>
+        </Empty>
+      ) : (
+        <section>
+          <SectionHead title="Productos" count={list.items.length} />
+          <ul className="silo-list">
+            {list.items.map((item) => (
+              <ListRow
+                key={item.id}
+                item={item}
+                stores={stores}
+                busy={busy}
+                open={selected?.id === item.id}
+                onToggle={() => onSelect(selected?.id === item.id ? null : item.id)}
+                onPatch={(patch) => void run(() => api(`/compras/list/${item.id}`, { method: 'PATCH', body: patch }))}
+                onDelete={() => void run(() => api(`/compras/list/${item.id}`, { method: 'DELETE' }), 'Ítem eliminado')}
+                onRevert={() => void run(() => api(`/compras/list/${item.id}/revert`, { method: 'POST' }), 'Sustitución revertida')}
+                onAlternatives={() => onOpenAlternatives(item)}
+                onManage={() => onManage(item.product_id)}
+              />
+            ))}
+          </ul>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {selected ? <SiloAskButton onAsk={() => onAsk('mas-barato')}>¿Dónde está más barato {selected.product.name}?</SiloAskButton> : null}
+            <SiloAskButton onAsk={() => onAsk('lista-total')}>¿Dónde me sale más barata la lista?</SiloAskButton>
           </div>
-        ) : null}
-      </div>
+        </section>
+      )}
 
       {/* Agregar y acciones rápidas */}
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-line bg-surface p-3.5">
+      <div className={cx(CAJA, 'flex flex-wrap items-end justify-between gap-3')}>
         <form onSubmit={(e) => void handleAdd(e)} className="flex flex-1 flex-wrap items-end gap-2">
-          <div className="min-w-[180px] flex-1">
-            <label className={labelCls} htmlFor="add-list-prod">Agregar producto</label>
+          <Field label="Agregar producto" className="min-w-[180px] flex-1">
             <select
               id="add-list-prod"
               value={addProdId}
               onChange={(e) => setAddProdId(e.target.value)}
-              className={cx(inputCls, 'w-full')}
+              className="input"
             >
               <option value="">Elegí un producto…</option>
               {catalog.items.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
-          </div>
-          <div className="w-24">
-            <label className={labelCls} htmlFor="add-list-qty">Cant.</label>
+          </Field>
+          <Field label="Cant." className="w-24">
             <input
               id="add-list-qty"
               type="number"
@@ -497,9 +485,9 @@ function ListaPanel({
               min="0"
               value={addQty}
               onChange={(e) => setAddQty(e.target.value)}
-              className={cx(inputCls, 'w-full tabular-nums')}
+              className="input tabular-nums"
             />
-          </div>
+          </Field>
           <Button type="submit" size="sm" variant="primary" icon={Plus} disabled={!addProdId || busy}>
             Agregar
           </Button>
@@ -537,31 +525,79 @@ function ListaPanel({
         </div>
       </div>
 
-      {/* Ítems */}
-      {!list.items.length ? (
-        <Empty icon={ShoppingCart} title="Lista de compras vacía">
-          <p>Agregá productos desde el selector de arriba o completá los faltantes desde la despensa.</p>
-        </Empty>
-      ) : (
-        <div>
-          <SectionHead title="Ítems en lista" count={list.items.length} />
-          <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
-            {list.items.map((item) => (
-              <ListRow
-                key={item.id}
-                item={item}
-                stores={stores}
-                busy={busy}
-                onPatch={(patch) => void run(() => api(`/compras/list/${item.id}`, { method: 'PATCH', body: patch }))}
-                onDelete={() => void run(() => api(`/compras/list/${item.id}`, { method: 'DELETE' }), 'Ítem eliminado')}
-                onRevert={() => void run(() => api(`/compras/list/${item.id}/revert`, { method: 'POST' }), 'Sustitución revertida')}
-                onAlternatives={() => onOpenAlternatives(item)}
-              />
-            ))}
-          </div>
+      <section>
+        <SectionHead title="Resumen de la compra" />
+        <div className="grid gap-x-8 gap-y-4 md:grid-cols-2">
+          {best ? (
+            <dl className="silo-list text-[0.84rem] tabular-nums">
+              <Line label={`Productos en ${best.label}`} value={money(best.products)} />
+              <Line label="Envío" value={money(best.shipping)} />
+              <Line label="Total de toda la lista" value={money(best.total)} strong />
+              {list.comparison.savingVsCoto > 0 ? <Line label="Ahorro contra COTO" value={money(list.comparison.savingVsCoto)} strong /> : null}
+            </dl>
+          ) : (
+            <p className="text-sm text-fg-3">Todavía no hay precios suficientes para comparar escenarios.</p>
+          )}
+          {list.budget ? (
+            <dl className="silo-list text-[0.84rem] tabular-nums">
+              <Line label="Presupuesto del mes" value={money(list.budget.budget)} />
+              <Line label={`Frescos (${list.budget.weeks} sem.)`} value={money(list.budget.fresh)} />
+              <Line label="Reserva" value={money(list.budget.reserve)} />
+              <Line label="Lista actual" value={money(list.budget.list)} />
+              <Line label="Saldo estimado" value={money(list.budget.remaining)} strong danger={list.budget.remaining < 0} />
+            </dl>
+          ) : null}
         </div>
-      )}
+        {best?.warnings.length ? (
+          <Notice tone="warn" icon={AlertTriangle} className="mt-3">
+            {best.warnings.map((w) => (
+              <p key={w}>{w}</p>
+            ))}
+          </Notice>
+        ) : null}
+      </section>
     </div>
+  );
+}
+
+function Line({ label, value, strong, danger }: { label: string; value: string; strong?: boolean; danger?: boolean }) {
+  return (
+    <div className={cx('flex justify-between gap-3 py-2', strong ? 'font-semibold text-fg' : 'text-fg-2')}>
+      <dt>{label}</dt>
+      <dd className={cx('shrink-0', danger && 'text-danger')}>{value}</dd>
+    </div>
+  );
+}
+
+/** Precios guardados del producto por comercio, del más barato al más caro si son comparables. */
+function ProductPrices({ product, stores }: { product: ComprasProduct; stores: ComprasStore[] }) {
+  const comparison = compareProduct(product, stores);
+  const best = comparison && comparison.diff > 0 ? comparison.offers[0]?.store : null;
+  const ordered = comparison?.offers ?? [];
+  const offers = [...ordered, ...offersOf(product, stores).filter((o) => !ordered.some((x) => x.store === o.store))];
+  if (!offers.length) return <p className="py-2 text-sm text-fg-3">Sin precios registrados.</p>;
+  return (
+    <>
+      <ul className="silo-list">
+        {offers.map(({ store, name, price }) => (
+          <li key={store} className="flex items-center justify-between gap-3 py-2.5">
+            <span className="min-w-0">
+              {name} {best === store ? <Badge tone="ok">Menor precio</Badge> : null}
+              <span className="block text-xs text-fg-3">
+                {price.observed_at}
+                {price.stale ? <span className="text-warn"> · más de 30 días</span> : null}
+                {!price.same_brand ? ' · otra marca' : ''}
+              </span>
+            </span>
+            <span className="shrink-0 text-right tabular-nums">
+              <b className="font-semibold">{money(price.price)}</b>
+              {price.base_unit !== 'pack' ? <span className="block text-xs text-fg-3">{money(price.per_base)}/{price.base_unit}</span> : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {!comparison && offers.length > 1 ? <p className="pb-2 text-xs text-fg-3">Estos precios no se pueden comparar por la misma unidad.</p> : null}
+    </>
   );
 }
 
@@ -569,22 +605,28 @@ function ListRow({
   item,
   stores,
   busy,
+  open,
+  onToggle,
   onPatch,
   onDelete,
   onRevert,
   onAlternatives,
+  onManage,
 }: {
   item: ComprasListItem;
   stores: ComprasStore[];
   busy: boolean;
+  open: boolean;
+  onToggle: () => void;
   onPatch: (p: { qty?: number; checked?: boolean; store_override?: string | null }) => void;
   onDelete: () => void;
   onRevert: () => void;
   onAlternatives: () => void;
+  onManage: () => void;
 }) {
   const { product, assigned } = item;
-  const sz = sizeText(product);
   const [qtyDraft, setQtyDraft] = useState(String(item.qty));
+  useEffect(() => setQtyDraft(String(item.qty)), [item.qty]);
 
   const commitQty = () => {
     const n = Number(qtyDraft.replace(',', '.'));
@@ -594,105 +636,96 @@ function ListRow({
       setQtyDraft(String(item.qty));
     }
   };
+  const storeName = assigned ? (stores.find((s) => s.code === assigned.store)?.name ?? assigned.store) : null;
 
   return (
-    <div className={cx('flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between', item.checked && 'opacity-65')}>
-      <div className="flex min-w-0 items-start gap-3">
+    <li>
+      <div className="flex items-center gap-1">
         <button
           type="button"
+          role="checkbox"
+          aria-checked={item.checked}
           onClick={() => onPatch({ checked: !item.checked })}
           disabled={busy}
-          aria-label={item.checked ? `Desmarcar ${product.name}` : `Marcar ${product.name}`}
-          className={cx(
-            'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors',
-            item.checked ? 'border-ok bg-ok text-white' : 'border-line bg-surface-2 hover:border-accent',
-          )}
+          aria-label={`Comprado: ${product.name}`}
+          className="grid size-10 shrink-0 place-items-center rounded-xl disabled:opacity-50"
         >
-          {item.checked ? <Check className="size-3.5" /> : null}
+          <span className={cx('grid size-5 place-items-center rounded-full border-[1.5px]', item.checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong')}>
+            {item.checked ? <Check className="size-3" strokeWidth={3} aria-hidden /> : null}
+          </span>
         </button>
-
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className={cx('font-medium text-fg', item.checked && 'line-through')}>{product.name}</span>
-            {sz ? <span className="text-[0.78rem] text-fg-3">({sz})</span> : null}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="neutral">{product.category}</Badge>
-            {product.store_lock ? (
-              <Badge tone="warn" icon={Store}>
-                Sólo {product.store_lock}
-              </Badge>
-            ) : null}
-            {product.brand_lock ? (
-              <Badge tone="warn" icon={Lock}>
-                Marca fija
-              </Badge>
-            ) : null}
-            {assigned?.stale ? <Badge tone="warn">Precio &gt;30d</Badge> : null}
-            {item.missingPrice ? <Badge tone="danger">Sin precio</Badge> : null}
-          </div>
-          {item.replaces ? (
-            <div className="flex flex-wrap items-center gap-2 text-[0.76rem] text-fg-3">
-              <span>
-                Reemplaza a {item.replaces.name}
-                {item.replaces.qty != null ? ` (${item.replaces.qty})` : ''}
-              </span>
-              <button
-                type="button"
-                onClick={onRevert}
-                className="inline-flex items-center gap-1 text-accent hover:underline"
-              >
-                <Undo2 className="size-3" /> Revertir
-              </button>
-            </div>
-          ) : null}
-          {item.note ? <p className="text-[0.78rem] text-fg-2">{item.note}</p> : null}
-        </div>
-      </div>
-
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 sm:justify-end">
-        <input
-          type="number"
-          step="any"
-          min="0"
-          aria-label={`Cantidad de ${product.name}`}
-          value={qtyDraft}
-          onChange={(e) => setQtyDraft(e.target.value)}
-          onBlur={commitQty}
-          onKeyDown={(e) => e.key === 'Enter' && commitQty()}
-          className="h-8 w-20 rounded-lg border border-line bg-surface-2 px-2 text-right text-sm text-fg tabular-nums outline-none focus:border-accent"
-        />
-
-        <select
-          aria-label={`Comercio para ${product.name}`}
-          value={item.store_override ?? ''}
-          onChange={(e) => onPatch({ store_override: e.target.value || null })}
-          disabled={busy || Boolean(product.store_lock)}
-          className="h-8 rounded-lg border border-line bg-surface-2 px-2 text-xs text-fg outline-none focus:border-accent disabled:opacity-60"
+        <Row
+          className="flex-1"
+          selected={open}
+          onClick={onToggle}
+          title={<span className={cx(item.checked && 'text-fg-3 line-through')}>{product.name}</span>}
+          meta={[sizeText(product), qtyText(item.qty, product.unit_label), storeName].filter(Boolean).join(' · ')}
+          trailing={assigned ? money(assigned.amount) : <span className="font-normal text-fg-3">Sin precio</span>}
         >
-          <option value="">Auto</option>
-          {stores.map((s) => (
-            <option key={s.code} value={s.code}>{s.name}</option>
-          ))}
-        </select>
-
-        <div className="min-w-[88px] text-right tabular-nums">
-          {assigned ? (
-            <>
-              <div className="text-sm font-semibold text-fg">{money(assigned.amount)}</div>
-              <div className="text-[0.72rem] text-fg-3">{assigned.store}</div>
-            </>
-          ) : (
-            <span className="text-xs text-fg-3">—</span>
-          )}
-        </div>
-
-        <Button size="sm" variant="ghost" icon={ArrowLeftRight} onClick={onAlternatives} aria-label={`Alternativas de ${product.name}`}>
-          <span className="sr-only sm:not-sr-only">Alt.</span>
-        </Button>
-        <Button size="sm" variant="ghost" icon={Trash2} onClick={onDelete} disabled={busy} aria-label={`Eliminar ${product.name}`} />
+          {item.replaces || item.note || assigned?.stale || product.store_lock || product.brand_lock ? (
+            <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {product.store_lock ? <Badge tone="warn" icon={Store}>Sólo {stores.find((s) => s.code === product.store_lock)?.name ?? product.store_lock}</Badge> : null}
+              {product.brand_lock ? <Badge tone="warn" icon={Lock}>Marca fija</Badge> : null}
+              {assigned?.stale ? <Badge tone="warn">Precio &gt;30d</Badge> : null}
+              {item.replaces ? <span className="text-xs text-fg-3">Reemplaza a {item.replaces.name}{item.replaces.qty != null ? ` (${item.replaces.qty})` : ''}</span> : null}
+              {item.note ? <span className="text-xs text-fg-2">{item.note}</span> : null}
+            </span>
+          ) : null}
+        </Row>
       </div>
-    </div>
+
+      {open ? (
+        <div className="space-y-3 pb-4 sm:pl-11" role="group" aria-label={`Detalle de ${product.name}`}>
+          <p className="text-xs text-fg-3">{product.category}</p>
+          <ProductPrices product={product} stores={stores} />
+          <div className="grid grid-cols-2 gap-2 sm:max-w-md">
+            <Field label={`Cantidad (${product.unit_label})`}>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                aria-label={`Cantidad de ${product.name}`}
+                value={qtyDraft}
+                onChange={(e) => setQtyDraft(e.target.value)}
+                onBlur={commitQty}
+                onKeyDown={(e) => e.key === 'Enter' && commitQty()}
+                className="input tabular-nums"
+              />
+            </Field>
+            <Field label="Comercio">
+              <select
+                aria-label={`Comercio para ${product.name}`}
+                value={item.store_override ?? ''}
+                onChange={(e) => onPatch({ store_override: e.target.value || null })}
+                disabled={busy || Boolean(product.store_lock)}
+                className="input"
+              >
+                <option value="">Auto</option>
+                {stores.map((s) => (
+                  <option key={s.code} value={s.code}>{s.name}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" icon={ArrowLeftRight} onClick={onAlternatives} aria-label={`Alternativas de ${product.name}`}>
+              Alternativas
+            </Button>
+            <Button size="sm" onClick={onManage}>
+              Gestionar producto
+            </Button>
+            {item.replaces ? (
+              <Button size="sm" variant="ghost" icon={Undo2} onClick={onRevert} disabled={busy}>
+                Revertir cambio
+              </Button>
+            ) : null}
+            <Button size="sm" variant="danger" icon={Trash2} onClick={onDelete} disabled={busy} aria-label={`Eliminar ${product.name}`}>
+              Quitar
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </li>
   );
 }
 
@@ -712,6 +745,9 @@ function CatalogoPanel({
   onCreate,
   onEdit,
   onAddToList,
+  selected,
+  onSelect,
+  onAsk,
 }: {
   data: ComprasOverview;
   items: ComprasProduct[];
@@ -724,20 +760,23 @@ function CatalogoPanel({
   onCreate: () => void;
   onEdit: (p: ComprasProduct) => void;
   onAddToList: (p: ComprasProduct) => void;
+  selected: ComprasProduct | null;
+  onSelect: (id: number | null) => void;
+  onAsk: (id: string) => void;
 }) {
   return (
     <div className="space-y-4">
-      <div className="space-y-2.5 rounded-2xl border border-line bg-surface p-3.5">
+      <div className="space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-w-[200px] flex-1 items-center gap-2 rounded-xl border border-line bg-surface-2 px-3">
-            <Search className="size-4 shrink-0 text-fg-3" aria-hidden />
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" aria-hidden />
             <input
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="Filtrar por producto, marca, categoría o EAN…"
               aria-label="Filtrar catálogo"
-              className="h-9 w-full bg-transparent text-sm text-fg outline-none placeholder:text-fg-3"
+              className="input pl-9"
             />
           </div>
           {q || category || storeFilter ? (
@@ -759,7 +798,7 @@ function CatalogoPanel({
         </div>
 
         {data.categories.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por categoría">
+          <div className="scroll-x p-0.5" role="group" aria-label="Filtrar por categoría">
             <Pill active={!category} onClick={() => setCategory('')}>
               Todas ({data.catalog.total})
             </Pill>
@@ -772,7 +811,7 @@ function CatalogoPanel({
         ) : null}
 
         {data.stores.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por tienda">
+          <div className="scroll-x p-0.5" role="group" aria-label="Filtrar por tienda">
             <Pill active={!storeFilter} onClick={() => setStoreFilter('')}>
               Todas las tiendas
             </Pill>
@@ -792,62 +831,48 @@ function CatalogoPanel({
           <p>Probá con otro término, limpiá los filtros o creá un producto nuevo.</p>
         </Empty>
       ) : (
-        <div className="grid gap-2.5 sm:grid-cols-2">
+        <ul className="silo-list">
           {items.map((p) => {
-            const sz = sizeText(p);
-            const priceEntries = Object.values(p.prices);
+            const open = selected?.id === p.id;
+            const count = Object.keys(p.prices).length;
             return (
-              <article key={p.id} className="flex flex-col justify-between gap-2.5 rounded-2xl border border-line bg-surface p-3.5">
-                <div className="space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="leading-snug font-medium text-fg">{p.name}</h3>
-                    {p.list_qty != null ? <Badge tone="accent">Lista: {qtyText(p.list_qty, p.unit_label)}</Badge> : null}
+              <li key={p.id}>
+                <Row
+                  icon={Tag}
+                  tone="neutral"
+                  selected={open}
+                  onClick={() => onSelect(open ? null : p.id)}
+                  title={p.name}
+                  meta={[p.category, sizeText(p), p.brand].filter(Boolean).join(' · ')}
+                  trailing={<span className="text-xs font-normal text-fg-3">{count === 0 ? 'Sin precios' : count === 1 ? '1 precio' : `${count} precios`}</span>}
+                >
+                  {p.list_qty != null || p.store_lock || p.brand_lock ? (
+                    <span className="mt-1.5 flex flex-wrap gap-1.5">
+                      {p.list_qty != null ? <Badge tone="accent">Lista: {qtyText(p.list_qty, p.unit_label)}</Badge> : null}
+                      {p.store_lock ? <Badge tone="warn" icon={Store}>Sólo {p.store_lock}</Badge> : null}
+                      {p.brand_lock ? <Badge tone="warn" icon={Lock}>Marca fija</Badge> : null}
+                    </span>
+                  ) : null}
+                </Row>
+                {open ? (
+                  <div className="space-y-3 pb-4 sm:pl-12" role="group" aria-label={`Detalle de ${p.name}`}>
+                    {p.ean ? <p className="font-mono text-xs text-fg-3">EAN: {p.ean}</p> : null}
+                    <ProductPrices product={p} stores={data.stores} />
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="primary" icon={Plus} onClick={() => onAddToList(p)}>
+                        A la lista
+                      </Button>
+                      <Button size="sm" onClick={() => onEdit(p)}>
+                        Gestionar
+                      </Button>
+                      <SiloAskButton onAsk={() => onAsk('mas-barato')}>¿Dónde está más barato?</SiloAskButton>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone="neutral" icon={Tag}>{p.category}</Badge>
-                    {sz ? <Badge tone="neutral">{sz}</Badge> : null}
-                    {p.brand ? <Badge tone="neutral">{p.brand}</Badge> : null}
-                    {p.store_lock ? <Badge tone="warn" icon={Store}>Sólo {p.store_lock}</Badge> : null}
-                    {p.brand_lock ? <Badge tone="warn" icon={Lock}>Marca fija</Badge> : null}
-                  </div>
-                  {p.ean ? <div className="font-mono text-[0.74rem] text-fg-3">EAN: {p.ean}</div> : null}
-                </div>
-
-                <div className="space-y-1 border-t border-line/70 pt-2 text-[0.8rem]">
-                  {priceEntries.length > 0 ? (
-                    priceEntries.map((pr) => (
-                      <div key={pr.store_code} className="flex items-center justify-between gap-2 tabular-nums">
-                        <span className="text-fg-2">
-                          {pr.store_code}
-                          <span className="ml-1.5 text-[0.72rem] text-fg-3">{pr.observed_at}</span>
-                          {pr.stale ? <span className="ml-1 text-[0.72rem] text-warn">(antiguo)</span> : null}
-                        </span>
-                        <span className="font-medium text-fg">
-                          {money(pr.price)}
-                          {pr.base_unit !== 'pack' ? (
-                            <span className="ml-1 text-[0.72rem] font-normal text-fg-3">
-                              ({money(pr.per_base)}/{pr.base_unit})
-                            </span>
-                          ) : null}
-                        </span>
-                      </div>
-                    ))
-                  ) : (
-                    <span className="text-fg-3">Sin precios registrados</span>
-                  )}
-                  <div className="flex items-center justify-between gap-2 pt-2">
-                    <Button size="sm" variant="ghost" icon={Plus} onClick={() => onAddToList(p)}>
-                      A lista
-                    </Button>
-                    <Button size="sm" onClick={() => onEdit(p)}>
-                      Gestionar
-                    </Button>
-                  </div>
-                </div>
-              </article>
+                ) : null}
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
     </div>
   );
@@ -872,6 +897,8 @@ function DespensaPanel({
   );
   const [busyId, setBusyId] = useState<number | null>(null);
   const [filterMissing, setFilterMissing] = useState(false);
+
+  useSiloContext(data && !error ? despensaContext(data.items) : null);
 
   const items = useMemo(() => {
     const list = data?.items ?? [];
@@ -907,7 +934,7 @@ function DespensaPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-surface p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Pill active={!filterMissing} onClick={() => setFilterMissing(false)}>Todos</Pill>
           <Pill active={filterMissing} onClick={() => setFilterMissing(true)}>Sólo faltantes</Pill>
@@ -922,7 +949,7 @@ function DespensaPanel({
           <p>{filterMissing ? 'No hay productos por debajo del objetivo.' : 'Cargá productos en el catálogo para seguir el stock.'}</p>
         </Empty>
       ) : (
-        <div className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="silo-list">
           {items.map((item) => (
             <StockRow key={item.id} item={item} busy={busyId === item.id} onSave={(p) => void saveStock(item.id, p)} />
           ))}
@@ -956,7 +983,7 @@ function StockRow({
   };
 
   return (
-    <div className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <div className="font-medium text-fg">{item.name}</div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3">
@@ -976,7 +1003,7 @@ function StockRow({
             onChange={(e) => setQty(e.target.value)}
             onBlur={() => commit('qty')}
             onKeyDown={(e) => e.key === 'Enter' && commit('qty')}
-            className="h-8 w-20 rounded-lg border border-line bg-surface-2 px-2 text-right text-sm text-fg tabular-nums outline-none focus:border-accent"
+            className="input w-20 text-right tabular-nums"
           />
         </label>
         <label className="flex items-center gap-1 text-fg-2">
@@ -990,7 +1017,7 @@ function StockRow({
             onChange={(e) => setTarget(e.target.value)}
             onBlur={() => commit('target')}
             onKeyDown={(e) => e.key === 'Enter' && commit('target')}
-            className="h-8 w-20 rounded-lg border border-line bg-surface-2 px-2 text-right text-sm text-fg tabular-nums outline-none focus:border-accent"
+            className="input w-20 text-right tabular-nums"
           />
         </label>
         <span className="w-6 text-fg-3">{item.unit_label}</span>
@@ -1081,11 +1108,10 @@ function TicketsPanel({
   return (
     <div className="space-y-5">
       {/* Importador */}
-      <div className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+      <div className={cx(CAJA, 'space-y-3')}>
         <SectionHead title="Importar ticket" />
         <div className="flex flex-wrap gap-2">
-          <div className="w-40">
-            <label className={labelCls} htmlFor="ticket-format">Formato</label>
+          <Field label="Formato" className="w-40">
             <select
               id="ticket-format"
               value={format}
@@ -1093,18 +1119,17 @@ function TicketsPanel({
                 setFormat(e.target.value as 'coto-text' | 'csv');
                 setPreview(null);
               }}
-              className={cx(inputCls, 'w-full')}
+              className="input"
             >
               <option value="coto-text">Resumen COTO</option>
               <option value="csv">CSV</option>
             </select>
-          </div>
-          <div className="w-40">
-            <label className={labelCls} htmlFor="ticket-store">Comercio</label>
-            <select id="ticket-store" value={store} onChange={(e) => setStore(e.target.value)} className={cx(inputCls, 'w-full')}>
+          </Field>
+          <Field label="Comercio" className="w-40">
+            <select id="ticket-store" value={store} onChange={(e) => setStore(e.target.value)} className="input">
               {stores.length ? stores.map((s) => <option key={s.code} value={s.code}>{s.name}</option>) : <option value="COTO">COTO</option>}
             </select>
-          </div>
+          </Field>
         </div>
         <textarea
           value={content}
@@ -1118,7 +1143,8 @@ function TicketsPanel({
               ? 'Pegá acá el texto del mail "Tu resumen de compra" de COTO Digital…'
               : 'Fecha;Rubro;Descripción;Precio unitario;Cantidad;Importe'
           }
-          className="w-full rounded-xl border border-line bg-surface-2 p-3 text-sm text-fg outline-none focus:border-accent placeholder:text-fg-3"
+          aria-label="Texto del ticket"
+          className="input"
         />
         <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={!content.trim() || busy} onClick={() => void handlePreview()}>
@@ -1170,13 +1196,13 @@ function TicketsPanel({
           <p>Usá el formulario de arriba para previsualizar e importar tickets de COTO o CSV.</p>
         </Empty>
       ) : (
-        <div className="space-y-2.5">
+        <div className="silo-list">
           {tickets.map((t) => {
             const open = selectedId === t.id;
             const detail = cache[t.id];
             return (
-              <div key={t.id} className="overflow-hidden rounded-2xl border border-line bg-surface">
-                <div className="flex items-center justify-between gap-2 px-4 py-3">
+              <div key={t.id}>
+                <div className="flex items-center justify-between gap-2 py-3">
                   <button
                     type="button"
                     onClick={() => onToggle(t)}
@@ -1206,7 +1232,7 @@ function TicketsPanel({
                 </div>
 
                 {open ? (
-                  <div className="border-t border-line bg-surface-2/40 px-4 py-3">
+                  <div className="border-t border-line py-3">
                     <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-[0.8rem] text-fg-2 tabular-nums">
                       <span>Líneas: {money(t.lines_total)}</span>
                       {t.subtotal != null ? <span>Subtotal: {money(t.subtotal)}</span> : null}
@@ -1218,30 +1244,30 @@ function TicketsPanel({
                     {loadingId === t.id ? (
                       <Loading label="Cargando renglones…" />
                     ) : detail ? (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-[0.82rem]">
+                      <div className="silo-table-wrap">
+                        <table className="silo-table">
                           <thead>
-                            <tr className="border-b border-line text-[0.72rem] text-fg-3 uppercase">
-                              <th className="py-1.5 pr-3 font-medium">Descripción</th>
-                              <th className="py-1.5 pr-3 text-right font-medium">Cant.</th>
-                              <th className="py-1.5 pr-3 text-right font-medium">Unitario</th>
-                              <th className="py-1.5 text-right font-medium">Importe</th>
+                            <tr>
+                              <th>Descripción</th>
+                              <th className="!text-right">Cant.</th>
+                              <th className="!text-right">Unitario</th>
+                              <th className="!text-right">Importe</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-line/60">
+                          <tbody>
                             {detail.lines.map((l) => (
                               <tr key={l.id}>
-                                <td className="py-1.5 pr-3">
+                                <td>
                                   <div className="text-fg">{l.description}</div>
                                   {l.product_name && l.product_name !== l.description ? (
                                     <div className="text-[0.72rem] text-fg-3">{l.product_name}</div>
                                   ) : null}
                                 </td>
-                                <td className="py-1.5 pr-3 text-right text-fg-2 tabular-nums">
+                                <td className="text-right text-fg-2 tabular-nums">
                                   {Number.isInteger(l.qty) ? l.qty : l.qty.toLocaleString('es-AR', { maximumFractionDigits: 3 })}
                                 </td>
-                                <td className="py-1.5 pr-3 text-right text-fg-2 tabular-nums">{money(l.unit_price)}</td>
-                                <td className="py-1.5 text-right font-medium text-fg tabular-nums">{money(l.amount)}</td>
+                                <td className="text-right text-fg-2 tabular-nums">{money(l.unit_price)}</td>
+                                <td className="text-right font-medium text-fg tabular-nums">{money(l.amount)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -1312,40 +1338,34 @@ function AjustesPanel({
 
   return (
     <div className="space-y-5">
-      <form onSubmit={(e) => void saveSettings(e)} className="space-y-4 rounded-2xl border border-line bg-surface p-4">
+      <form onSubmit={(e) => void saveSettings(e)} className={cx(CAJA, 'space-y-4')}>
         <SectionHead title="Presupuesto y preferencias" />
         <div className="grid gap-3 sm:grid-cols-3">
-          <div>
-            <label className={labelCls} htmlFor="cfg-budget">Presupuesto mensual ($)</label>
-            <input id="cfg-budget" type="number" step="any" min="0" value={budget} onChange={(e) => setBudget(e.target.value)} className={cx(inputCls, 'w-full tabular-nums')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="cfg-weeks">Semanas por mes</label>
-            <input id="cfg-weeks" type="number" step="1" min="1" max="6" value={weeks} onChange={(e) => setWeeks(e.target.value)} className={cx(inputCls, 'w-full tabular-nums')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="cfg-reserve">Reserva mensual ($)</label>
-            <input id="cfg-reserve" type="number" step="any" min="0" value={reserve} onChange={(e) => setReserve(e.target.value)} className={cx(inputCls, 'w-full tabular-nums')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="cfg-chicken">Pollo semanal ($)</label>
-            <input id="cfg-chicken" type="number" step="any" min="0" value={chickenWeek} onChange={(e) => setChickenWeek(e.target.value)} className={cx(inputCls, 'w-full tabular-nums')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="cfg-veg">Verdulería semanal ($)</label>
-            <input id="cfg-veg" type="number" step="any" min="0" value={vegWeek} onChange={(e) => setVegWeek(e.target.value)} className={cx(inputCls, 'w-full tabular-nums')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="cfg-eggs">Huevos semanal ($)</label>
-            <input id="cfg-eggs" type="number" step="any" min="0" value={eggsWeek} onChange={(e) => setEggsWeek(e.target.value)} className={cx(inputCls, 'w-full tabular-nums')} />
-          </div>
+          <Field label="Presupuesto mensual ($)">
+            <input id="cfg-budget" type="number" step="any" min="0" value={budget} onChange={(e) => setBudget(e.target.value)} className="input tabular-nums" />
+          </Field>
+          <Field label="Semanas por mes">
+            <input id="cfg-weeks" type="number" step="1" min="1" max="6" value={weeks} onChange={(e) => setWeeks(e.target.value)} className="input tabular-nums" />
+          </Field>
+          <Field label="Reserva mensual ($)">
+            <input id="cfg-reserve" type="number" step="any" min="0" value={reserve} onChange={(e) => setReserve(e.target.value)} className="input tabular-nums" />
+          </Field>
+          <Field label="Pollo semanal ($)">
+            <input id="cfg-chicken" type="number" step="any" min="0" value={chickenWeek} onChange={(e) => setChickenWeek(e.target.value)} className="input tabular-nums" />
+          </Field>
+          <Field label="Verdulería semanal ($)">
+            <input id="cfg-veg" type="number" step="any" min="0" value={vegWeek} onChange={(e) => setVegWeek(e.target.value)} className="input tabular-nums" />
+          </Field>
+          <Field label="Huevos semanal ($)">
+            <input id="cfg-eggs" type="number" step="any" min="0" value={eggsWeek} onChange={(e) => setEggsWeek(e.target.value)} className="input tabular-nums" />
+          </Field>
         </div>
         <Button type="submit" size="sm" variant="primary" icon={Settings} loading={busy}>
           Guardar ajustes
         </Button>
       </form>
 
-      <div className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+      <div className={cx(CAJA, 'space-y-3')}>
         <SectionHead title="Comercios" count={stores.length} />
         <div className="divide-y divide-line">
           {stores.map((s) => (
@@ -1410,7 +1430,7 @@ function StoreConfigRow({
             step="any"
             value={shipping}
             onChange={(e) => setShipping(e.target.value)}
-            className="h-8 w-24 rounded-lg border border-line bg-surface-2 px-2 text-right text-sm text-fg tabular-nums"
+            className="input w-24 text-right tabular-nums"
           />
         </label>
         <label className="flex items-center gap-1 text-fg-2">
@@ -1421,7 +1441,7 @@ function StoreConfigRow({
             step="any"
             value={minOrder}
             onChange={(e) => setMinOrder(e.target.value)}
-            className="h-8 w-24 rounded-lg border border-line bg-surface-2 px-2 text-right text-sm text-fg tabular-nums"
+            className="input w-24 text-right tabular-nums"
           />
         </label>
         <label className="flex items-center gap-1 text-fg-2">
@@ -1444,27 +1464,70 @@ function StoreConfigRow({
 // Modales: crear producto, detalle/cotizaciones de producto, alternativas
 // ---------------------------------------------------------------------------
 
-function ModalShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])';
+
+/** Centrado en escritorio, hoja inferior en móvil. Esc cierra, Tab no sale y el foco vuelve a donde estaba. */
+function ModalShell({ title, onClose, feedback, children }: { title: string; onClose: () => void; feedback?: React.ReactNode; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement;
+    ref.current?.focus({ preventScroll: true });
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+      if (opener?.isConnected) (opener as HTMLElement).focus?.({ preventScroll: true });
+    };
+  }, []);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    } else if (e.key === 'Tab' && ref.current) {
+      const list = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const at = document.activeElement;
+      if (e.shiftKey ? at === list[0] || at === ref.current : at === list.at(-1)) {
+        e.preventDefault();
+        (e.shiftKey ? list.at(-1) : list[0])?.focus();
+      }
+    }
+  };
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-line bg-surface p-5 shadow-xl">
-        <div className="mb-4 flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-fg">{title}</h2>
-          <Button size="sm" variant="ghost" icon={X} onClick={onClose} aria-label="Cerrar" />
+    <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center sm:p-4" data-modal-open>
+      <button type="button" tabIndex={-1} aria-label="Cerrar" className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onKeyDown={onKeyDown}
+        className="safe-bottom relative flex max-h-[90dvh] w-full max-w-2xl flex-col rounded-t-[20px] border sm:rounded-2xl"
+        style={{ outline: 'none' }}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3 sm:px-5">
+          <h2 className="min-w-0 text-base font-semibold break-words">{title}</h2>
+          <IconButton icon={X} label="Cerrar (Esc)" onClick={onClose} />
         </div>
-        {children}
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 sm:p-5">
+          {feedback}
+          {children}
+        </div>
       </div>
     </div>
   );
 }
 
 function CreateProductModal({
+  feedback,
   stores,
   families,
   onClose,
   onCreated,
   onError,
 }: {
+  feedback: React.ReactNode;
   stores: ComprasStore[];
   families: ComprasFamily[];
   onClose: () => void;
@@ -1514,60 +1577,51 @@ function CreateProductModal({
   };
 
   return (
-    <ModalShell title="Nuevo producto" onClose={onClose}>
+    <ModalShell title="Nuevo producto" onClose={onClose} feedback={feedback}>
       <form onSubmit={(e) => void submit(e)} className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <label className={labelCls} htmlFor="np-name">Nombre</label>
-            <input id="np-name" required value={name} onChange={(e) => setName(e.target.value)} className={cx(inputCls, 'w-full')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="np-cat">Categoría</label>
-            <input id="np-cat" value={category} onChange={(e) => setCategory(e.target.value)} className={cx(inputCls, 'w-full')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="np-brand">Marca</label>
-            <input id="np-brand" value={brand} onChange={(e) => setBrand(e.target.value)} className={cx(inputCls, 'w-full')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="np-szv">Tamaño</label>
-            <input id="np-szv" type="number" step="any" min="0" value={sizeValue} onChange={(e) => setSizeValue(e.target.value)} className={cx(inputCls, 'w-full')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="np-szu">Unidad</label>
-            <select id="np-szu" value={sizeUnit} onChange={(e) => setSizeUnit(e.target.value as '' | 'g' | 'ml' | 'u')} className={cx(inputCls, 'w-full')}>
+          <Field label="Nombre" className="sm:col-span-2">
+            <input id="np-name" required value={name} onChange={(e) => setName(e.target.value)} className="input" />
+          </Field>
+          <Field label="Categoría">
+            <input id="np-cat" value={category} onChange={(e) => setCategory(e.target.value)} className="input" />
+          </Field>
+          <Field label="Marca">
+            <input id="np-brand" value={brand} onChange={(e) => setBrand(e.target.value)} className="input" />
+          </Field>
+          <Field label="Tamaño">
+            <input id="np-szv" type="number" step="any" min="0" value={sizeValue} onChange={(e) => setSizeValue(e.target.value)} className="input" />
+          </Field>
+          <Field label="Unidad">
+            <select id="np-szu" value={sizeUnit} onChange={(e) => setSizeUnit(e.target.value as '' | 'g' | 'ml' | 'u')} className="input">
               <option value="">Auto</option>
               <option value="g">g</option>
               <option value="ml">ml</option>
               <option value="u">u</option>
             </select>
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="np-fam">Familia</label>
-            <select id="np-fam" value={family} onChange={(e) => setFamily(e.target.value)} className={cx(inputCls, 'w-full')}>
+          </Field>
+          <Field label="Familia">
+            <select id="np-fam" value={family} onChange={(e) => setFamily(e.target.value)} className="input">
               <option value="">Auto</option>
               {families.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
             </select>
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="np-ean">EAN</label>
-            <input id="np-ean" value={ean} onChange={(e) => setEan(e.target.value)} className={cx(inputCls, 'w-full font-mono')} />
-          </div>
-          <div>
-            <label className={labelCls} htmlFor="np-lock">Comercio fijo</label>
-            <select id="np-lock" value={storeLock} onChange={(e) => setStoreLock(e.target.value)} className={cx(inputCls, 'w-full')}>
+          </Field>
+          <Field label="EAN">
+            <input id="np-ean" value={ean} onChange={(e) => setEan(e.target.value)} className="input font-mono" />
+          </Field>
+          <Field label="Comercio fijo">
+            <select id="np-lock" value={storeLock} onChange={(e) => setStoreLock(e.target.value)} className="input">
               <option value="">Ninguno</option>
               {stores.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
             </select>
-          </div>
+          </Field>
           <div className="flex items-end gap-4 pb-2 text-sm text-fg-2">
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={weighted} onChange={(e) => setWeighted(e.target.checked)} /> Por kg</label>
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={brandLock} onChange={(e) => setBrandLock(e.target.checked)} /> Marca fija</label>
           </div>
-          <div className="sm:col-span-2">
-            <label className={labelCls} htmlFor="np-notes">Notas</label>
-            <input id="np-notes" value={notes} onChange={(e) => setNotes(e.target.value)} className={cx(inputCls, 'w-full')} />
-          </div>
+          <Field label="Notas" className="sm:col-span-2">
+            <input id="np-notes" value={notes} onChange={(e) => setNotes(e.target.value)} className="input" />
+          </Field>
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <Button size="sm" variant="ghost" onClick={onClose}>Cancelar</Button>
@@ -1579,6 +1633,7 @@ function CreateProductModal({
 }
 
 function ProductDetailModal({
+  feedback,
   productId,
   stores,
   families,
@@ -1587,6 +1642,7 @@ function ProductDetailModal({
   onNotify,
   onError,
 }: {
+  feedback: React.ReactNode;
   productId: number;
   stores: ComprasStore[];
   families: ComprasFamily[];
@@ -1607,14 +1663,14 @@ function ProductDetailModal({
 
   if (loading && !data) {
     return (
-      <ModalShell title="Producto" onClose={onClose}>
+      <ModalShell title="Producto" onClose={onClose} feedback={feedback}>
         <Loading label="Cargando producto y cotizaciones…" />
       </ModalShell>
     );
   }
   if (error || !data) {
     return (
-      <ModalShell title="Producto" onClose={onClose}>
+      <ModalShell title="Producto" onClose={onClose} feedback={feedback}>
         <ErrorBox>{error?.message ?? 'No se pudo cargar el producto'}</ErrorBox>
       </ModalShell>
     );
@@ -1693,7 +1749,7 @@ function ProductDetailModal({
   };
 
   return (
-    <ModalShell title={p.name} onClose={onClose}>
+    <ModalShell title={p.name} onClose={onClose} feedback={feedback}>
       <div className="space-y-5">
         <ProductEditForm
           product={p}
@@ -1711,20 +1767,17 @@ function ProductDetailModal({
         <form onSubmit={(e) => void addPrice(e)} className="space-y-2 border-t border-line pt-4">
           <h3 className="text-sm font-semibold text-fg">Cargar precio manual</h3>
           <div className="flex flex-wrap items-end gap-2">
-            <div>
-              <label className={labelCls} htmlFor="mp-store">Comercio</label>
-              <select id="mp-store" value={priceStore} onChange={(e) => setPriceStore(e.target.value)} className={inputCls}>
+            <Field label="Comercio">
+              <select id="mp-store" value={priceStore} onChange={(e) => setPriceStore(e.target.value)} className="input">
                 {stores.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
               </select>
-            </div>
-            <div className="w-28">
-              <label className={labelCls} htmlFor="mp-val">Precio ($)</label>
-              <input id="mp-val" type="number" step="0.01" min="0.01" required value={priceVal} onChange={(e) => setPriceVal(e.target.value)} className={cx(inputCls, 'w-full tabular-nums')} />
-            </div>
-            <div className="min-w-[140px] flex-1">
-              <label className={labelCls} htmlFor="mp-note">Nota</label>
-              <input id="mp-note" value={priceNote} onChange={(e) => setPriceNote(e.target.value)} className={cx(inputCls, 'w-full')} />
-            </div>
+            </Field>
+            <Field label="Precio ($)" className="w-28">
+              <input id="mp-val" type="number" step="0.01" min="0.01" required value={priceVal} onChange={(e) => setPriceVal(e.target.value)} className="input tabular-nums" />
+            </Field>
+            <Field label="Nota" className="min-w-[140px] flex-1">
+              <input id="mp-note" value={priceNote} onChange={(e) => setPriceNote(e.target.value)} className="input" />
+            </Field>
             <Button type="submit" size="sm" variant="primary" disabled={busy}>Guardar precio</Button>
           </div>
         </form>
@@ -1737,9 +1790,9 @@ function ProductDetailModal({
               Refrescar online
             </Button>
           </div>
-          <div className="space-y-2">
+          <div className="silo-list">
             {data.stores.map((st) => (
-              <div key={st.code} className="rounded-xl border border-line bg-surface-2/60 p-3 text-xs">
+              <div key={st.code} className="py-3 text-[0.82rem]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-semibold text-fg">{st.name}</span>
@@ -1767,7 +1820,7 @@ function ProductDetailModal({
                     {st.candidates.map((cand) => (
                       <div key={cand.id} className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="truncate font-medium text-fg">{cand.title}</div>
+                          <div className="font-medium break-words text-fg">{cand.title}</div>
                           <div className="text-fg-3">
                             {cand.match_label} · {cand.pack_label} · {money(cand.price)}
                           </div>
@@ -1850,57 +1903,48 @@ function ProductEditForm({
   return (
     <form onSubmit={(e) => void submit(e)} className="space-y-3">
       <div className="grid gap-2.5 sm:grid-cols-2">
-        <div className="sm:col-span-2">
-          <label className={labelCls} htmlFor="ep-name">Nombre</label>
-          <input id="ep-name" required value={name} onChange={(e) => setName(e.target.value)} className={cx(inputCls, 'w-full')} />
-        </div>
-        <div>
-          <label className={labelCls} htmlFor="ep-cat">Categoría</label>
-          <input id="ep-cat" value={category} onChange={(e) => setCategory(e.target.value)} className={cx(inputCls, 'w-full')} />
-        </div>
-        <div>
-          <label className={labelCls} htmlFor="ep-brand">Marca</label>
-          <input id="ep-brand" value={brand} onChange={(e) => setBrand(e.target.value)} className={cx(inputCls, 'w-full')} />
-        </div>
-        <div>
-          <label className={labelCls} htmlFor="ep-szv">Tamaño</label>
-          <input id="ep-szv" type="number" step="any" min="0" value={sizeValue} onChange={(e) => setSizeValue(e.target.value)} className={cx(inputCls, 'w-full')} />
-        </div>
-        <div>
-          <label className={labelCls} htmlFor="ep-szu">Unidad</label>
-          <select id="ep-szu" value={sizeUnit} onChange={(e) => setSizeUnit(e.target.value as '' | 'g' | 'ml' | 'u')} className={cx(inputCls, 'w-full')}>
+        <Field label="Nombre" className="sm:col-span-2">
+          <input id="ep-name" required value={name} onChange={(e) => setName(e.target.value)} className="input" />
+        </Field>
+        <Field label="Categoría">
+          <input id="ep-cat" value={category} onChange={(e) => setCategory(e.target.value)} className="input" />
+        </Field>
+        <Field label="Marca">
+          <input id="ep-brand" value={brand} onChange={(e) => setBrand(e.target.value)} className="input" />
+        </Field>
+        <Field label="Tamaño">
+          <input id="ep-szv" type="number" step="any" min="0" value={sizeValue} onChange={(e) => setSizeValue(e.target.value)} className="input" />
+        </Field>
+        <Field label="Unidad">
+          <select id="ep-szu" value={sizeUnit} onChange={(e) => setSizeUnit(e.target.value as '' | 'g' | 'ml' | 'u')} className="input">
             <option value="">Sin unidad</option>
             <option value="g">g</option>
             <option value="ml">ml</option>
             <option value="u">u</option>
           </select>
-        </div>
-        <div>
-          <label className={labelCls} htmlFor="ep-fam">Familia</label>
-          <select id="ep-fam" value={family} onChange={(e) => setFamily(e.target.value)} className={cx(inputCls, 'w-full')}>
+        </Field>
+        <Field label="Familia">
+          <select id="ep-fam" value={family} onChange={(e) => setFamily(e.target.value)} className="input">
             <option value="">Sin familia</option>
             {families.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
           </select>
-        </div>
-        <div>
-          <label className={labelCls} htmlFor="ep-ean">EAN</label>
-          <input id="ep-ean" value={ean} onChange={(e) => setEan(e.target.value)} className={cx(inputCls, 'w-full font-mono')} />
-        </div>
-        <div>
-          <label className={labelCls} htmlFor="ep-lock">Comercio fijo</label>
-          <select id="ep-lock" value={storeLock} onChange={(e) => setStoreLock(e.target.value)} className={cx(inputCls, 'w-full')}>
+        </Field>
+        <Field label="EAN">
+          <input id="ep-ean" value={ean} onChange={(e) => setEan(e.target.value)} className="input font-mono" />
+        </Field>
+        <Field label="Comercio fijo">
+          <select id="ep-lock" value={storeLock} onChange={(e) => setStoreLock(e.target.value)} className="input">
             <option value="">Ninguno</option>
             {stores.map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
           </select>
-        </div>
+        </Field>
         <div className="flex items-end gap-4 pb-2 text-sm text-fg-2">
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={weighted} onChange={(e) => setWeighted(e.target.checked)} /> Por kg</label>
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={brandLock} onChange={(e) => setBrandLock(e.target.checked)} /> Marca fija</label>
         </div>
-        <div className="sm:col-span-2">
-          <label className={labelCls} htmlFor="ep-notes">Notas</label>
-          <input id="ep-notes" value={notes} onChange={(e) => setNotes(e.target.value)} className={cx(inputCls, 'w-full')} />
-        </div>
+        <Field label="Notas" className="sm:col-span-2">
+          <input id="ep-notes" value={notes} onChange={(e) => setNotes(e.target.value)} className="input" />
+        </Field>
       </div>
       <div className="flex justify-end">
         <Button type="submit" size="sm" variant="primary" loading={busy}>Guardar cambios</Button>
@@ -1910,11 +1954,13 @@ function ProductEditForm({
 }
 
 function AlternativesModal({
+  feedback,
   item,
   onClose,
   onSubstituted,
   onError,
 }: {
+  feedback: React.ReactNode;
   item: ComprasListItem;
   onClose: () => void;
   onSubstituted: () => void;
@@ -1954,7 +2000,7 @@ function AlternativesModal({
   };
 
   return (
-    <ModalShell title={`Alternativas para ${item.product.name}`} onClose={onClose}>
+    <ModalShell title={`Alternativas para ${item.product.name}`} onClose={onClose} feedback={feedback}>
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs text-fg-3">
@@ -1975,9 +2021,9 @@ function AlternativesModal({
         ) : null}
 
         {data && data.items.length > 0 ? (
-          <div className="divide-y divide-line rounded-xl border border-line">
+          <div className="silo-list">
             {data.items.map((alt, idx) => (
-              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
                 <div className="min-w-0">
                   <div className="font-medium text-fg">{alt.title}</div>
                   <div className="text-xs text-fg-3">

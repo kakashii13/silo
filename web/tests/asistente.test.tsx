@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../src/components/Toast';
 import { AppProvider } from '../src/lib/app';
+import { SiloProvider } from '../src/lib/silo';
 import {
   asistenteRefreshDelay,
   buildOngoingEncargos,
@@ -234,7 +235,9 @@ describe('render de Asistente', () => {
     const html = renderToStaticMarkup(
       <ToastProvider>
         <AppProvider auth={{ mode: 'off', authenticated: true }} onLogout={() => undefined}>
-          <Asistente />
+          <SiloProvider routeKey="asistente" scope="all" base={null}>
+            <Asistente />
+          </SiloProvider>
         </AppProvider>
       </ToastProvider>,
     );

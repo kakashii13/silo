@@ -39,7 +39,7 @@ function readColors(): Colors {
   const cs = getComputedStyle(document.documentElement);
   const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
   return {
-    bg: v('--bg', '#09090b'),
+    bg: v('--bg', '#0b0e15'),
     bgElev: v('--bg-elev', '#121215'),
     border: v('--border-strong', '#3a3a44'),
     text: v('--text', '#f4f4f6'),
@@ -756,7 +756,7 @@ export default function KnowledgeGraph({ scope, lockedProjectId }: { scope: stri
       <div className="flex flex-wrap items-center gap-2">
         {lockedProjectId ? null : (
         <select
-          className="input h-8 w-auto max-w-[14rem] py-0 text-[0.82rem]"
+          className="input min-w-0 flex-1 sm:w-auto sm:max-w-[14rem] sm:flex-none"
           aria-label="Proyecto"
           value={projectId}
           onChange={(e) => {
@@ -775,7 +775,7 @@ export default function KnowledgeGraph({ scope, lockedProjectId }: { scope: stri
           ))}
         </select>
         )}
-        <div className="scroll-x">
+        <div role="group" aria-label="Conexiones visibles" className="scroll-x max-w-full max-sm:order-last max-sm:basis-full">
           {EDGE_GROUPS.map(([key, label]) => (
             <Pill key={key} active={groups[key]} onClick={() => onGroup(key)}>
               {label}
@@ -791,11 +791,11 @@ export default function KnowledgeGraph({ scope, lockedProjectId }: { scope: stri
             Hechos
           </Pill>
         </div>
-        <div className="relative ml-auto w-full sm:w-56">
+        <div className="relative min-w-0 flex-1 sm:ml-auto sm:max-w-56">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" aria-hidden />
           <input
             type="search"
-            className="input h-8 py-0 pl-8 text-[0.82rem]"
+            className="input pl-8"
             placeholder="Resaltar…"
             aria-label="Buscar en el mapa"
             autoComplete="off"
@@ -814,7 +814,7 @@ export default function KnowledgeGraph({ scope, lockedProjectId }: { scope: stri
         </div>
       </div>
 
-      <div ref={stageRef} className="relative min-h-[420px] flex-1 overflow-hidden rounded-2xl border border-line bg-surface/50">
+      <div ref={stageRef} className="relative min-h-[420px] flex-1 overflow-hidden rounded-2xl border border-line bg-surface">
         <canvas ref={canvasRef} className={cx('absolute inset-0 touch-none', !showCanvas && 'invisible')} style={{ cursor: 'grab' }} role="img" aria-label="Mapa de ítems y sus conexiones" data-testid="graph-canvas" />
         {!showCanvas ? (
           <div className="absolute inset-0 grid place-items-center p-6">

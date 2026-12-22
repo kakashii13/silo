@@ -1,0 +1,82 @@
+/* Panel contextual de Silo: columna fija en escritorio ancho, lateral modal en pantallas medianas y hoja inferior en móvil. */
+.silo-context-panel-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+.silo-context-panel-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.5);
+}
+.silo-context-panel {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  max-height: 85dvh;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+  background: var(--bg-elev);
+  padding-bottom: env(safe-area-inset-bottom);
+  outline: none;
+  overflow-wrap: anywhere;
+  animation: silo-panel-up 180ms ease-out;
+}
+@media (min-width: 768px) {
+  .silo-context-panel {
+    inset: 0 0 0 auto;
+    width: 360px;
+    max-height: none;
+    border-width: 0 0 0 1px;
+    border-radius: 0;
+    animation-name: silo-panel-side;
+  }
+}
+.silo-context-panel[data-docked] {
+  position: fixed;
+  z-index: 30;
+  width: 340px;
+  background: var(--bg-elev);
+}
+/* El contenido deja lugar a la columna en vez de quedar debajo. */
+.silo-shell:has(.silo-context-panel[data-docked]),
+.silo-shell:has(.silo-context-panel[data-docked]) [data-bulk-bar] {
+  padding-right: 340px;
+}
+.silo-context-bubble {
+  max-width: 92%;
+  padding: 0.6rem 0.85rem;
+  border-radius: 15px;
+  background: var(--bg-elev-2);
+  font-size: 0.9rem;
+}
+.silo-context-bubble-mine {
+  align-self: flex-end;
+  border-bottom-right-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.silo-launcher-floating {
+  position: fixed;
+  right: 1rem;
+  bottom: calc(4.5rem + env(safe-area-inset-bottom));
+  z-index: 35;
+}
+@media (min-width: 768px) {
+  .silo-launcher-floating {
+    bottom: 1.5rem;
+  }
+}
+@keyframes silo-panel-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+@keyframes silo-panel-side {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}

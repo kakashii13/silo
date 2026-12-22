@@ -1,4 +1,4 @@
-// Tarjeta de ítem: check, título, resumen/extracto, metadatos y posponer discreto.
+// Fila de ítem: check, título, resumen/extracto, metadatos y posponer discreto.
 import { AlarmClock, AlertTriangle, CalendarDays, Check, Flame, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { patchItem } from '../lib/api';
@@ -11,19 +11,23 @@ import { ProjectChip } from './KnowledgeCard';
 import { useToast } from './Toast';
 import { Badge, cx, KIND_ICONS, SCOPE_ICONS, SelectBox } from './ui';
 
-export function ItemMeta({ item, showScope = true, showProject = true }: { item: Item; showScope?: boolean; showProject?: boolean }) {
+export function ItemMeta({ item, showScope = true, showProject = true, showKind = true, showReview = true }: { item: Item; showScope?: boolean; showProject?: boolean; showKind?: boolean; showReview?: boolean }) {
   const { projectById } = useApp();
   const date = itemDate(item);
   const project = showProject ? projectById(item.project_id) : null;
   const KindIcon = KIND_ICONS[item.kind];
   const overdue = date ? new Date(date).getTime() < Date.now() && item.status !== 'done' : false;
   const today = date && !overdue ? dayDiff(new Date(date)) === 0 : false;
+  const review = showReview && item.status === 'needs_review';
+  if (!showKind && !showScope && !project && !date && item.priority !== 'high' && !review && !item.tags?.length) return null;
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.78rem] text-fg-3">
-      <span className="inline-flex items-center gap-1">
-        <KindIcon className="size-3.5" aria-hidden />
-        {KIND_LABELS[item.kind]}
-      </span>
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.78rem] text-fg-3">
+      {showKind ? (
+        <span className="inline-flex items-center gap-1">
+          <KindIcon className="size-3.5" aria-hidden />
+          {KIND_LABELS[item.kind]}
+        </span>
+      ) : null}
       {showScope ? (
         <span className={cx('inline-flex items-center gap-1', item.scope === 'work' ? 'text-work' : 'text-personal')}>
           <span className={cx('size-1.5 rounded-full', item.scope === 'work' ? 'bg-work' : 'bg-personal')} aria-hidden />
@@ -43,8 +47,8 @@ export function ItemMeta({ item, showScope = true, showProject = true }: { item:
           Alta
         </span>
       ) : null}
-      {item.status === 'needs_review' ? <Badge tone="warn">Revisar</Badge> : null}
-      {item.tags?.length ? <span className="truncate">{item.tags.map((t) => `#${t}`).join(' ')}</span> : null}
+      {review ? <Badge tone="warn">Revisar</Badge> : null}
+      {item.tags?.length ? <span className="min-w-0 truncate">{item.tags.map((t) => `#${t}`).join(' ')}</span> : null}
     </div>
   );
 }
@@ -100,7 +104,7 @@ export function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void })
           setOpen((v) => !v);
         }}
         className={cx(
-          'grid size-8 place-items-center rounded-lg text-fg-3 transition hover:bg-hover hover:text-fg',
+          'grid size-9 place-items-center rounded-lg text-fg-3 transition hover:bg-hover hover:text-fg',
           open ? 'bg-hover text-fg' : 'md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100',
         )}
       >
@@ -119,6 +123,9 @@ export function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void })
     </div>
   );
 }
+
+/** Fila de lista con acciones propias. Dentro de un `silo-list`, que pone los separadores. */
+export const ITEM_ROW = 'group relative flex min-w-0 gap-3 rounded-[9px] py-3 transition-colors md:px-1.5 hover:bg-hover';
 
 export function ItemCard({ item, snooze = true, showScope = true, showProject = true, excerpt = null }: { item: Item; snooze?: boolean; showScope?: boolean; showProject?: boolean; excerpt?: string | null }) {
   const { bump } = useApp();
@@ -174,9 +181,9 @@ export function ItemCard({ item, snooze = true, showScope = true, showProject = 
       data-id={item.id}
       data-selected={selecting ? String(selected) : undefined}
       className={cx(
-        'silo-card group relative flex items-start gap-3 rounded-2xl px-4 py-3.5',
-        item.priority === 'high' && actionable && 'border-l-2 border-l-danger',
-        selected && 'border-accent/60 bg-accent/8 ring-1 ring-accent/30',
+        ITEM_ROW,
+        'items-start',
+        selected && 'bg-wash max-md:px-1.5',
         leaving && 'card-leaving',
       )}
     >
@@ -189,7 +196,8 @@ export function ItemCard({ item, snooze = true, showScope = true, showProject = 
         title={checked ? 'Reabrir' : 'Marcar hecho'}
         aria-label={checked ? 'Reabrir' : 'Marcar hecho'}
         className={cx(
-          'mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] transition-colors',
+          // El área táctil (::after) es mayor que el dibujo.
+          'relative mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] transition-colors after:absolute after:-inset-2.5',
           checked ? 'border-ok bg-ok text-canvas' : 'border-line-strong text-transparent hover:border-ok hover:text-ok',
         )}
       >
@@ -222,11 +230,13 @@ export function ItemCard({ item, snooze = true, showScope = true, showProject = 
 export function ItemList({ items, ...opts }: { items: Item[]; snooze?: boolean; showScope?: boolean; showProject?: boolean; excerpts?: Record<string, string[]> }) {
   const { excerpts, ...rest } = opts;
   return (
-    <div className="flex flex-col gap-2">
+    <ul className="silo-list">
       {items.map((i) => (
-        <ItemCard key={i.id} item={i} {...rest} excerpt={excerpts?.[i.id]?.[0] ?? null} />
+        <li key={i.id}>
+          <ItemCard item={i} {...rest} excerpt={excerpts?.[i.id]?.[0] ?? null} />
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
@@ -242,7 +252,7 @@ export function GroupedByScope({ items, snooze = true }: { items: Item[]; snooze
         const Icon = SCOPE_ICONS[sc];
         return (
           <div key={sc}>
-            <div className={cx('mb-2 flex items-center gap-1.5 text-[0.8rem] font-medium', sc === 'work' ? 'text-work' : 'text-personal')}>
+            <div className={cx('flex items-center gap-1.5 text-[0.8rem] font-medium', sc === 'work' ? 'text-work' : 'text-personal')}>
               <Icon className="size-3.5" aria-hidden />
               {SCOPE_LABELS[sc]}
             </div>

@@ -1,14 +1,16 @@
 // Actividad (#actividad): tareas propias y encargos de Silo en un solo lugar. No guarda nada propio: cada fila
 // lleva al detalle único que ya existe (#item/:id o #encargos/:ambito/:id).
-import { Activity, ChevronRight, Plus, RefreshCw } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Activity, Plus, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { EncargoRow } from '../components/EncargoRow';
 import { ItemList } from '../components/ItemCard';
 import { LoadMoreFooter } from '../components/KnowledgeCard';
-import { Badge, Button, cx, Empty, ErrorBox, Loading, Pill, SCOPE_ICONS, SectionHead } from '../components/ui';
+import { LoadError } from '../components/LoadState';
+import { Button, cx, Empty, Loading, Pill, SectionHead } from '../components/ui';
 import { ENCARGOS_LIMIT, encargoGroup, encargosDelay, FILTERS, GROUP_LABELS, groupsFor, loadEncargos, type ActivityFilter, type ActivityGroup } from '../lib/actividad';
 import { useApp } from '../lib/app';
-import { encargoHref, STATUS_META, type EncargoSummary } from '../lib/encargos.js';
-import { formatWhen, SCOPE_LABELS } from '../lib/format';
+import type { EncargoSummary } from '../lib/encargos.js';
+import { SCOPE_LABELS } from '../lib/format';
 import { useLive } from '../lib/live';
 import { usePagedItems, type PagedItems } from '../lib/paged';
 
@@ -52,7 +54,7 @@ function ActivityBody() {
   const empty = groups.every((g) => countOf(g) === 0);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 basis-56 text-sm text-fg-3">Tus tareas y los encargos que sigue Silo.</p>
         <Button size="sm" variant="ghost" onClick={bump} aria-busy={refreshing}>
@@ -64,22 +66,22 @@ function ActivityBody() {
         </Button>
       </div>
 
-      <div role="group" aria-label="Filtrar actividad" className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label="Filtrar actividad" className="scroll-x">
         {FILTERS.map((f) => {
           const n = f.value === 'all' ? null : countOf(f.value);
           return (
             <Pill key={f.value} active={filter === f.value} onClick={() => setFilter(f.value)}>
               {f.label}
-              {n === null ? null : <span className="text-[0.74rem] text-fg-3 tabular-nums">{n}</span>}
+              {n === null ? null : <span className="text-[0.74rem] tabular-nums opacity-75">{n}</span>}
             </Pill>
           );
         })}
       </div>
 
-      {taskError?.error ? <LoadError what="las tareas" message={taskError.error.message} stale={Boolean(taskError.items)} onRetry={bump} /> : null}
-      {showsEncargos && encargos.error ? <LoadError what="los encargos" message={encargos.error.message} stale={Boolean(encargos.data)} onRetry={encargos.reload} /> : null}
+      {taskError?.error ? <LoadError message={`No se pudieron cargar las tareas: ${taskError.error.message}.`} stale={Boolean(taskError.items)} onRetry={bump} /> : null}
+      {showsEncargos && encargos.error ? <LoadError message={`No se pudieron cargar los encargos: ${encargos.error.message}.`} stale={Boolean(encargos.data)} onRetry={encargos.reload} /> : null}
       {showsEncargos
-        ? encargos.data?.failed.map((f) => <LoadError key={f.area} what={`los encargos de ${SCOPE_LABELS[f.area]}`} message={f.message} stale={false} onRetry={encargos.reload} />)
+        ? encargos.data?.failed.map((f) => <LoadError key={f.area} message={`No se pudieron cargar los encargos de ${SCOPE_LABELS[f.area]}: ${f.message}.`} onRetry={encargos.reload} />)
         : null}
 
       {groups.map((g) => (
@@ -115,64 +117,19 @@ function Section({ group, count, encargos, tasks, showScope }: { group: Activity
   return (
     <section aria-label={label}>
       <SectionHead title={label} {...(count === null ? {} : { count })} />
-      <div className="flex flex-col gap-2">
+      <div className="silo-list">
         {encargos.length ? (
-          <ul aria-label={`Encargos · ${label}`} className="flex flex-col gap-2">
+          <ul aria-label={`Encargos · ${label}`} className="silo-list">
             {encargos.map((e) => (
               <li key={`${e.area}/${e.id}`}>
-                <EncargoRow encargo={e} showScope={showScope} />
+                <EncargoRow encargo={e} showScope={showScope} from="actividad" />
               </li>
             ))}
           </ul>
         ) : null}
         {items.length ? <ItemList items={items} snooze={group !== 'done'} showScope={showScope} /> : null}
-        {tasks?.hasMore ? <LoadMoreFooter shown={items.length} total={tasks.total} hasMore loading={tasks.loadingMore} onMore={tasks.loadMore} /> : null}
-      </div>
-    </section>
-  );
-}
-
-function EncargoRow({ encargo: e, showScope }: { encargo: EncargoSummary; showScope: boolean }) {
-  const status = STATUS_META[e.status];
-  return (
-    <a href={encargoHref(e) + '?desde=actividad'} className="silo-card flex items-center gap-3 rounded-2xl px-4 py-3.5">
-      <span className="min-w-0 flex-1">
-        <span className="block leading-snug font-medium break-words text-fg">{e.title}</span>
-        {e.note ? <span className="mt-0.5 line-clamp-2 text-[0.85rem] break-words text-fg-2">{e.note}</span> : null}
-        <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.78rem] text-fg-3 tabular-nums">
-          <Badge tone={status.tone}>{status.label}</Badge>
-          <span>Encargo</span>
-          {showScope ? (
-            <Badge tone={e.area} icon={SCOPE_ICONS[e.area]}>
-              {SCOPE_LABELS[e.area]}
-            </Badge>
-          ) : null}
-          {e.stepsTotal ? (
-            <span>
-              {e.stepsDone} de {e.stepsTotal} pasos
-            </span>
-          ) : null}
-          <time dateTime={e.updatedAt}>{formatWhen(e.updatedAt)}</time>
-        </span>
-      </span>
-      <ChevronRight className="size-4 shrink-0 text-fg-3" aria-hidden />
-    </a>
-  );
-}
-
-function LoadError({ what, message, stale, onRetry }: { what: ReactNode; message: string; stale: boolean; onRetry: () => void }) {
-  return (
-    <div role="alert">
-      <ErrorBox>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="min-w-0 break-words">
-            No se pudieron cargar {what}: {message}.{stale ? ' Lo que ves puede estar desactualizado.' : ''}
-          </span>
-          <Button size="sm" onClick={onRetry}>
-            Reintentar
-          </Button>
         </div>
-      </ErrorBox>
-    </div>
+      {tasks?.hasMore ? <LoadMoreFooter shown={items.length} total={tasks.total} hasMore loading={tasks.loadingMore} onMore={tasks.loadMore} /> : null}
+    </section>
   );
 }
