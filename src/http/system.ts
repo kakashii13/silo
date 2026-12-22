@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Pool } from '../db/pool.js';
 import { MAX_REMINDER_ATTEMPTS, REMINDER_DISPATCH_STATE_KEY, type Store } from '../domain.js';
+import { budgetReport } from '../ai/budget.js';
+import { taskReport } from '../ai/report.js';
 import { usageReport } from '../ai/usage.js';
 import { googleOwner, linkedAccounts } from './google.js';
 import type { AuthIdentity } from './auth.js';
@@ -29,10 +31,10 @@ async function backups(root: string, retentionDays: number) {
 
 type Brief = {kind: string; due: string; attempts: number; failed?:boolean; cancelled?:boolean; done?:boolean};
 export async function systemReport(pool: Pool, store: Store, identity: AuthIdentity, config: {
-  root: string; retentionDays: number; healthy: () => Promise<boolean>; telegram: boolean;
+  root: string; retentionDays: number; healthy: () => Promise<boolean>; telegram: boolean; budgetUsd?: number | undefined;
 }) {
   const owner = googleOwner(identity);
-  const [cpuPercent,disk,dbBytes,queue,google,backupStats,ai,jobs,briefs,reminders] = await Promise.all([
+  const [cpuPercent,disk,dbBytes,queue,google,backupStats,ai,aiTasks,aiBudget,jobs,briefs,reminders] = await Promise.all([
     optional(cpu),
     optional(async () => {
       const fs = await statfs(config.root);
@@ -44,6 +46,8 @@ export async function systemReport(pool: Pool, store: Store, identity: AuthIdent
       ({scope,services,calendarWrite:!!calendarWrite,gmailWrite:!!gmailWrite}))),
     optional(()=>backups(config.root,config.retentionDays)),
     optional(()=>usageReport(pool)),
+    optional(()=>taskReport(pool)),
+    optional(()=>budgetReport(pool,config.budgetUsd)),
     optional(async () => (await pool.query(`WITH recent AS (
       SELECT DISTINCT ON (name) name, state, created_on FROM pgboss.job ORDER BY name,created_on DESC
     ), failures AS (
@@ -65,5 +69,5 @@ export async function systemReport(pool: Pool, store: Store, identity: AuthIdent
       [MAX_REMINDER_ATTEMPTS,REMINDER_DISPATCH_STATE_KEY])).rows[0]),
   ]);
   return {at:new Date().toISOString(), uptimeSec:Math.floor(process.uptime()),cpuPercent,rssBytes:process.memoryUsage().rss,
-    disk,dbBytes,queue:queue ?? false,telegram:config.telegram,google,backups:backupStats,ai,jobs,briefs,reminders};
+    disk,dbBytes,queue:queue ?? false,telegram:config.telegram,google,backups:backupStats,ai,aiTasks,aiBudget,jobs,briefs,reminders};
 }

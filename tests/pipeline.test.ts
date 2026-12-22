@@ -72,6 +72,15 @@ async function capture(store: FakeStore, text: string, extra: Parameters<FakeSto
 }
 
 describe('processCapture', () => {
+  it('mantiene la misma tarea de telemetría cuando la cola reintenta', async () => {
+    const { store, ai, deps } = setup();
+    const cap = await capture(store, 'llamar mañana');
+    ai.classification = new Error('503');
+    await expect(processCapture(deps, cap.id)).rejects.toThrow();
+    await expect(processCapture(deps, cap.id)).rejects.toThrow();
+    expect(ai.classifyCalls.map((r) => r.taskId)).toEqual([cap.id, cap.id]);
+  });
+
   it('descompone una captura compuesta en N ítems, edita el ⏳ y manda recibos extra', async () => {
     const { store, ai, messenger, deps } = setup();
     ai.classification = {

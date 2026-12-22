@@ -1,3 +1,4 @@
+import type { FeedbackReason } from '../ai/feedback.js';
 import type { Item, Kind, Project, Scope } from '../domain.js';
 import { formatShort, gcalDate, isQuickDateOption, QUICK_DATE_LABELS, type QuickDateOption } from '../time.js';
 
@@ -16,6 +17,15 @@ export const SCOPE_LABELS: Record<Scope, string> = { work: '💼 Trabajo', perso
 
 const KIND_CODES: Record<string, Kind> = { t: 'task', r: 'reminder', i: 'idea', n: 'note', d: 'doc' };
 const KIND_TO_CODE: Record<Kind, string> = { task: 't', reminder: 'r', idea: 'i', note: 'n', doc: 'd' };
+const REASON_CODES: Record<string, FeedbackReason> = { i: 'incorrect', c: 'incomplete', s: 'sources', l: 'slow', t: 'style' };
+const REASON_TO_CODE: Record<FeedbackReason, string> = { incorrect: 'i', incomplete: 'c', sources: 's', slow: 'l', style: 't' };
+export const FEEDBACK_REASON_LABELS: Record<FeedbackReason, string> = {
+  incorrect: 'Incorrecta',
+  incomplete: 'Incompleta',
+  sources: 'Fuentes',
+  slow: 'Lenta',
+  style: 'Formato',
+};
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -39,6 +49,13 @@ export type CallbackAction =
   | { action: 'confirm'; itemId: string }
   | { action: 'back'; itemId: string };
 
+export type FeedbackCallbackAction = {
+  action: 'feedback';
+  rating: 'up' | 'down';
+  reason?: FeedbackReason;
+  taskId: string;
+};
+
 export const cb = {
   toggleScope: (id: string) => `s:${id}`,
   setScope: (scope: Scope, id: string) => `sc:${scope === 'work' ? 'w' : 'p'}:${id}`,
@@ -52,6 +69,9 @@ export const cb = {
   undo: (id: string) => `u:${id}`,
   confirm: (id: string) => `rv:${id}`,
   back: (id: string) => `b:${id}`,
+  feedbackUp: (id: string) => `f:u:${id}`,
+  feedbackDown: (id: string) => `f:d:${id}`,
+  feedbackReason: (reason: FeedbackReason, id: string) => `f:r:${REASON_TO_CODE[reason]}:${id}`,
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -92,6 +112,53 @@ export function parseCallback(data: string | undefined | null): CallbackAction |
     default:
       return null;
   }
+}
+
+export function parseFeedbackCallback(data: string | undefined | null): FeedbackCallbackAction | null {
+  if (!data || !data.startsWith('f:')) return null;
+  const parts = data.split(':');
+  const taskId = parts[parts.length - 1] ?? '';
+  if (!UUID_RE.test(taskId)) return null;
+  const kind = parts[1];
+  if (kind === 'u' && parts.length === 3) return { action: 'feedback', rating: 'up', taskId };
+  if (kind === 'd' && parts.length === 3) return { action: 'feedback', rating: 'down', taskId };
+  if (kind === 'r' && parts.length === 4) {
+    const reason = parts[2] ? REASON_CODES[parts[2]] : undefined;
+    return reason ? { action: 'feedback', rating: 'down', reason, taskId } : null;
+  }
+  return null;
+}
+
+export function feedbackKeyboard(
+  taskId: string,
+  state?: { rating?: 'up' | 'down'; reason?: FeedbackReason | null; chooseReason?: boolean },
+): Keyboard {
+  if (state?.chooseReason) {
+    return [
+      [
+        { text: FEEDBACK_REASON_LABELS.incorrect, callback_data: cb.feedbackReason('incorrect', taskId) },
+        { text: FEEDBACK_REASON_LABELS.incomplete, callback_data: cb.feedbackReason('incomplete', taskId) },
+        { text: FEEDBACK_REASON_LABELS.sources, callback_data: cb.feedbackReason('sources', taskId) },
+      ],
+      [
+        { text: FEEDBACK_REASON_LABELS.slow, callback_data: cb.feedbackReason('slow', taskId) },
+        { text: FEEDBACK_REASON_LABELS.style, callback_data: cb.feedbackReason('style', taskId) },
+        { text: '👍', callback_data: cb.feedbackUp(taskId) },
+      ],
+    ];
+  }
+  if (state?.rating === 'up') {
+    return [[{ text: '👍 ✓', callback_data: cb.feedbackUp(taskId) }, { text: '👎', callback_data: cb.feedbackDown(taskId) }]];
+  }
+  if (state?.rating === 'down' && state.reason) {
+    return [
+      [
+        { text: `👎 · ${FEEDBACK_REASON_LABELS[state.reason]}`, callback_data: cb.feedbackDown(taskId) },
+        { text: '👍', callback_data: cb.feedbackUp(taskId) },
+      ],
+    ];
+  }
+  return [[{ text: '👍', callback_data: cb.feedbackUp(taskId) }, { text: '👎', callback_data: cb.feedbackDown(taskId) }]];
 }
 
 // ---------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { memory } from "./conversation.js";
 import {
   digest,
@@ -165,6 +166,7 @@ export async function combinedAnswer(
     sources: [],
     references: [] as (Omit<Evidence, "detail"> & { n: number })[],
     warnings,
+    feedbackId: undefined as string | undefined,
   });
   const requested = questionArea(question);
   if (requested && area !== "all" && area !== requested)
@@ -438,6 +440,7 @@ export async function combinedAnswer(
   if (task)
     answer +=
       "\n\n**Sugerencia**\nRevisar «" + task.title + "» [" + task.n + "].";
+  let feedbackId: string | undefined;
   if (ai) {
     const corrections = await memory(store, owner, area).corrections();
     const context = records.map((r) =>
@@ -449,10 +452,12 @@ export async function combinedAnswer(
         ? "Ordená por urgencia e impacto. Separá compromisos, riesgos y plan de acción. Justificá prioridades y señalá información faltante."
         : "Adaptá la respuesta al objetivo de la pregunta.";
     let stage = "provider";
+    const taskId = randomUUID();
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         stage = "provider";
         const raw = await ai.answer({
+          taskId,
           combined: attempt ? "retry" : "initial",
           system:
             format +
@@ -593,6 +598,7 @@ export async function combinedAnswer(
           },
           "combined.valid",
         );
+        feedbackId = taskId;
         break;
       } catch (error) {
         if (
@@ -600,6 +606,7 @@ export async function combinedAnswer(
           error.name === "AI_NoObjectGeneratedError"
         )
           stage = "schema";
+        if (stage !== "provider") ai.rejectTask?.(taskId);
         logger?.warn(
           {
             attempt: attempt + 1,
@@ -619,5 +626,5 @@ export async function combinedAnswer(
       }
     }
   }
-  return { answer, sources: [], references, warnings, insights };
+  return { answer, sources: [], references, warnings, insights, ...(feedbackId ? { feedbackId } : {}) };
 }

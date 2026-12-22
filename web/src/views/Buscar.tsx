@@ -1,4 +1,5 @@
 import { Summary } from '../components/Summary';
+import { AnswerFeedback } from '../components/AnswerFeedback';
 import { AskInsights } from '../components/AskInsights';
 import { AskExtras, CombineControls, useCombine } from '../components/CombinedAsk';
 import {WorkspacePanel} from '../components/Station';
@@ -271,6 +272,7 @@ function AskPanel({ answer, asking, error, area }: { answer: typeof initial.answ
         })}
       </div>}
       <div className="mt-4"><AskExtras references={answer.references} warnings={answer.warnings} /></div>
+      <AnswerFeedback key={answer.feedbackId} feedbackId={answer.feedbackId} />
       {answer.sources.length ? (
         <div className="mt-5 border-t border-line pt-4">
           <div className="mb-2 text-[0.75rem] font-semibold tracking-wider text-fg-3 uppercase">Fuentes</div>

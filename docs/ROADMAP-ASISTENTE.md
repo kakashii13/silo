@@ -1,10 +1,10 @@
 # Roadmap de Silo · asistente personal
 
-20 de diciembre de 2026 · Propuesta de desarrollo. Ninguna etapa de este documento activa servicios, gastos o permisos.
+21 de diciembre de 2026 · Propuesta de desarrollo. Ninguna etapa de este documento activa servicios, gastos o permisos.
 
 ## Objetivo
 
-Que Silo detecte a tiempo lo que requiere atención, explique por qué importa y prepare una acción verificable. Debe funcionar en un servidor propio, sin depender de la computadora personal, y preservar el cupo de las suscripciones personales de desarrollo.
+Que Silo detecte a tiempo lo que requiere atención, explique por qué importa y prepare una acción verificable. Ellie es el único servidor. Ver [encargos, agentes y criterios de aceptación](ENCARGOS.md) y el [relevo para Claude](../CLAUDE.md).
 
 ## Punto de partida
 
@@ -19,6 +19,8 @@ Que Silo detecte a tiempo lo que requiere atención, explique por qué importa y
 ### 1. Medir y limitar el consumo
 
 Vincular cada tarea a sus intentos, modelo, operación, duración, motivo de error, tokens y coste estimado. Distinguir consumo desconocido de consumo cero. Evitar guardar prompts, datos bancarios y secretos en la telemetría. Mostrar en Sistema → IA el consumo diario y mensual, los reintentos, la tasa de tareas resueltas y la fecha de actualización.
+
+Avance del 21 de diciembre: el registro por tarea e intento está en producción. También el panel, la telemetría de los comandos manuales y el límite de gasto, este último apagado. Falta contrastar las estimaciones con AI Studio. Detalle en [Sistema](SISTEMA.md).
 
 Proponer un límite interno inicial de USD 3 al mes, compartido por los trabajos de IA de Silo. Alertar al 80 %. Reservar coste antes de cada intento, incluidos los alternativos, y conciliar después. Si falta una tarifa o no se puede acotar el gasto, pausar el trabajo autónomo. Mantener operativos los recordatorios y las reglas locales. No aumentar el límite automáticamente al recibir créditos.
 
@@ -35,6 +37,10 @@ Centralizar las llamadas en una capa común. Resolver primero con reglas locales
 Compartir herramientas de lectura entre web, Finanzas y Telegram autorizado. Validar identidad, ámbito y permisos por fuente. Calcular importes localmente y mostrar período, moneda, origen, antigüedad e incertidumbre. Distinguir preferencias confirmadas de hipótesis y permitir corregirlas o borrarlas.
 
 **Criterio de cierre.** «¿Puedo hacer la compra y mantener mi ahorro?» devuelve las mismas cifras por canal autorizado. «¿Y el mes próximo?» conserva la intención y recalcula el período. El ámbito laboral no accede a datos personales.
+
+### 3.1. Delegar un encargo de compra en modo lectura
+
+Aplicar el piloto de [comparación de MacBook](ENCARGOS.md) antes de ampliar la iniciativa. Validar fuentes, cancelación, recuperación tras reinicio y entrega única.
 
 ### 4. Incorporar iniciativa sin saturar
 

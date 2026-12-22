@@ -3,6 +3,7 @@
 // con un presupuesto conservador de tokens, lotes chicos y una pausa mínima entre llamadas.
 // Un lote que falla (o vuelve todo null, típico de un 429 transitorio) se reintenta una vez tras
 // una espera larga, sin abortar el resto.
+import { randomUUID } from 'node:crypto';
 import type { Attachment, Item, NewItemChunk, Store } from '../domain.js';
 import type { Logger } from '../logger.js';
 import { embeddingText } from '../pipeline/process-capture.js';
@@ -95,22 +96,23 @@ export function createPacedEmbedder(ai: AiService, opts: EmbedPacingOptions = {}
     }
   }
 
-  async function callOnce(batch: string[], purpose: 'document' | 'query', tokens: number): Promise<Array<number[] | null>> {
+  async function callOnce(batch: string[], purpose: 'document' | 'query', tokens: number, taskId: string): Promise<Array<number[] | null>> {
     await waitForBudget(tokens);
     lastCallAt = now();
     window.push({ at: lastCallAt, tokens });
     stats.calls++;
     stats.estimatedTokens += tokens;
-    if (ai.embedMany) return ai.embedMany(batch, purpose);
+    if (ai.embedMany) return ai.embedMany(batch, purpose, taskId);
     const out: Array<number[] | null> = [];
     for (const t of batch) out.push(await ai.embed(t, purpose).catch(() => null));
     return out;
   }
 
   async function embedBatch(batch: string[], purpose: 'document' | 'query', tokens: number): Promise<Array<number[] | null>> {
+    const taskId = randomUUID();
     let result: Array<number[] | null> | null = null;
     try {
-      result = await callOnce(batch, purpose, tokens);
+      result = await callOnce(batch, purpose, tokens, taskId);
     } catch (err) {
       logger?.warn({ err, size: batch.length }, 'Lote de embeddings falló; se reintenta una vez');
     }
@@ -120,7 +122,7 @@ export function createPacedEmbedder(ai: AiService, opts: EmbedPacingOptions = {}
       logger?.info({ delayMs: delay, size: batch.length }, 'Lote de embeddings sin vectores (posible 429): esperando para reintentar');
       await sleep(delay);
       try {
-        result = await callOnce(batch, purpose, tokens);
+        result = await callOnce(batch, purpose, tokens, taskId);
       } catch (err) {
         logger?.warn({ err, size: batch.length }, 'Lote de embeddings falló tras el reintento (se sigue con el resto)');
         result = batch.map(() => null);

@@ -1,12 +1,15 @@
+import { randomUUID } from 'node:crypto';
 import {combinedAnswer,combinedPlan} from '../combined.js';
 import { memory, isFollowUp } from '../conversation.js';
 import { telegramSummary } from '../summary.js';
 import {askGoogle,intent,questionArea} from '../http/workspace.js';
 import { Bot, type Context } from 'grammy';
 import type { Logger } from 'pino';
+import { saveFeedback } from '../ai/feedback.js';
 import type { AiService } from '../ai/service.js';
 import { buildAnswerPrompt } from '../ai/prompts.js';
 import type { Config } from '../config.js';
+import type { Pool } from '../db/pool.js';
 import type { Item, Store } from '../domain.js';
 import { isDirectQuestion, stripQuestionMark } from '../ingest/shortcuts.js';
 import type { Messenger } from '../messenger.js';
@@ -19,9 +22,12 @@ import { endOfDay, formatShort } from '../time.js';
 import { BOT_COMMANDS, HELP_TEXT, parseProjectCommand, parseScopeArg, parseSilenceArg } from './commands.js';
 import {
   escapeHtml,
+  FEEDBACK_REASON_LABELS,
+  feedbackKeyboard,
   itemLine,
   KIND_LABELS,
   parseCallback,
+  parseFeedbackCallback,
   receiptKeyboard,
   receiptText,
   SCOPE_LABELS,
@@ -33,6 +39,7 @@ import type { Ingestor } from './ingest.js';
 export interface BotServices {
   config: Config;
   store: Store;
+  pool?: Pool;
   ai: AiService;
   messenger: Messenger;
   logger: Logger;
@@ -163,8 +170,15 @@ export function setupBot(bot: Bot, s: BotServices): void {
         const url=r.itemId && base?.startsWith('https://') ? new URL(base).origin+'/#item/'+r.itemId : r.url;
         return '['+r.n+'] '+r.scope+' · '+r.title+(url?' '+url:'');
       });
-      for(const part of telegramSummary([result.answer,...result.warnings,...refs].join('\n'))) {
-        await ctx.reply(part,{parse_mode:'HTML',link_preview_options:{is_disabled:true},protect_content:true});
+      const parts = telegramSummary([result.answer,...result.warnings,...refs].join('\n'));
+      const markup = s.pool && result.feedbackId ? toReplyMarkup(feedbackKeyboard(result.feedbackId)) : undefined;
+      for (let i = 0; i < parts.length; i++) {
+        await ctx.reply(parts[i]!, {
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          protect_content: true,
+          ...(i === parts.length - 1 && markup ? { reply_markup: markup } : {}),
+        });
       }
       return;
     }
@@ -179,8 +193,15 @@ export function setupBot(bot: Bot, s: BotServices): void {
             lastQuestion = (intent(question) || !service ? '' : service + ' ') + question.replace(/^con ia[: ]+/i,'');
           }
           lastTime=Date.now(); lastArea=area;
-          for (const part of telegramSummary(result.answer)) {
-            await ctx.reply(part, { parse_mode: 'HTML', link_preview_options: { is_disabled: true }, protect_content: true });
+          const parts = telegramSummary(result.answer);
+          const markup = s.pool && result.feedbackId ? toReplyMarkup(feedbackKeyboard(result.feedbackId)) : undefined;
+          for (let i = 0; i < parts.length; i++) {
+            await ctx.reply(parts[i]!, {
+              parse_mode: 'HTML',
+              link_preview_options: { is_disabled: true },
+              protect_content: true,
+              ...(i === parts.length - 1 && markup ? { reply_markup: markup } : {}),
+            });
           }
           return;
         }
@@ -205,11 +226,17 @@ export function setupBot(bot: Bot, s: BotServices): void {
         return;
       }
       const { system, user } = buildAnswerPrompt(session.notesQuery, contexts, s.now(), config.TIMEZONE);
-      const answer = await s.ai.answer({ system: [system,session.style].filter(Boolean).join('\n'), user });
+      const taskId = s.pool ? randomUUID() : undefined;
+      const answer = await s.ai.answer({ system: [system,session.style].filter(Boolean).join('\n'), user, ...(taskId ? { taskId } : {}) });
       await session.remember(answer,'notes');
       lastArea=area; lastTime=Date.now();
       const sources = contexts.map(({ n, item }) => `[${n}] ${escapeHtml(item.title)}${item.due_at ? ` · ${formatShort(item.due_at, config.TIMEZONE, s.now())}` : ''}`);
-      await s.messenger.edit(status.chat.id, status.message_id, `${escapeHtml(answer)}\n\n<b>Fuentes</b>\n${sources.join('\n')}`);
+      await s.messenger.edit(
+        status.chat.id,
+        status.message_id,
+        `${escapeHtml(answer)}\n\n<b>Fuentes</b>\n${sources.join('\n')}`,
+        taskId ? feedbackKeyboard(taskId) : undefined,
+      );
     } catch (err) {
       logger.error({ err }, 'Falló /preguntar');
       await s.messenger.edit(status.chat.id, status.message_id, '⚠️ No pude responder ahora. Probá /buscar.').catch(() => undefined);
@@ -251,9 +278,51 @@ export function setupBot(bot: Bot, s: BotServices): void {
 
   // --- Botones inline
   bot.on('callback_query:data', async (ctx) => {
+    const fb = parseFeedbackCallback(ctx.callbackQuery.data);
+    const message = ctx.callbackQuery.message;
+    if (fb) {
+      try {
+        if (!s.pool) return void (await ctx.answerCallbackQuery({ text: 'Valoración no disponible' }));
+        const saved = await saveFeedback(s.pool, {
+          taskId: fb.taskId,
+          rating: fb.rating,
+          reason: fb.reason ?? null,
+          channel: 'telegram',
+        });
+        if (!saved.ok) {
+          const toast = saved.error === 'not_found' ? 'Esa respuesta ya no admite valoración' : 'No se pudo guardar la valoración';
+          return void (await ctx.answerCallbackQuery({ text: toast }));
+        }
+        const toast =
+          saved.rating === 'up'
+            ? '👍 Gracias por valorar'
+            : saved.reason
+              ? `👎 Motivo: ${FEEDBACK_REASON_LABELS[saved.reason]}`
+              : '👎 ¿Qué falló?';
+        await ctx.answerCallbackQuery({ text: toast });
+        if (!message) return;
+        const existing = ((message.reply_markup?.inline_keyboard ?? []) as Keyboard).filter(
+          (row) => !row.some((b) => 'callback_data' in b && b.callback_data.startsWith('f:')),
+        );
+        const fbRows = feedbackKeyboard(fb.taskId, {
+          rating: saved.rating,
+          reason: saved.reason,
+          chooseReason: saved.rating === 'down' && !saved.reason,
+        });
+        await ctx.api.editMessageReplyMarkup(message.chat.id, message.message_id, {
+          reply_markup: { inline_keyboard: [...existing, ...fbRows] },
+        }).catch((err: unknown) => {
+          // Tocar de nuevo la misma opción no cambia el teclado: la valoración ya quedó guardada.
+          if (!/message is not modified/i.test(String(err))) logger.warn({ err }, 'No se pudo actualizar el teclado de valoración');
+        });
+      } catch (err) {
+        logger.error({ err, data: ctx.callbackQuery.data }, 'Error resolviendo valoración');
+        await ctx.answerCallbackQuery({ text: '⚠️ Error, probá de nuevo' }).catch(() => undefined);
+      }
+      return;
+    }
     const action = parseCallback(ctx.callbackQuery.data);
     if (!action) return void (await ctx.answerCallbackQuery({ text: 'Acción desconocida' }));
-    const message = ctx.callbackQuery.message;
     try {
       const outcome = await handleCallbackAction(correctionDeps, action, { messageId: message?.message_id });
       await ctx.answerCallbackQuery({ text: outcome.toast });

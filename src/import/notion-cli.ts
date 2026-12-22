@@ -10,7 +10,9 @@
 // NOTION_PROJECTS_DB, NOTION_AREAS_DB y NOTION_TOPICS_DB.
 import { readFile } from 'node:fs/promises';
 import { createPacedEmbedder } from '../ai/embed-paced.js';
+import { createBudget } from '../ai/budget.js';
 import { createAiService } from '../ai/service.js';
+import { createRecorder } from '../ai/usage.js';
 import { loadConfig } from '../config.js';
 import { createPool } from '../db/pool.js';
 import { PgStore } from '../db/store.js';
@@ -104,7 +106,9 @@ const config = loadConfig();
 const logger = createLogger(config.LOG_LEVEL, false);
 const pool = createPool(config.DATABASE_URL, 2);
 const store = new PgStore(pool);
-const ai = args.embed && !args.dryRun ? createAiService(config, logger) : undefined;
+const recorder = args.embed && !args.dryRun ? createRecorder(pool, () => logger.warn('No se pudo registrar el consumo de IA')) : undefined;
+const budget = config.AI_MONTHLY_BUDGET_USD ? createBudget(pool, { limitUsd: config.AI_MONTHLY_BUDGET_USD }) : undefined;
+const ai = recorder ? createAiService(config, logger, recorder, budget) : undefined;
 const embedder = ai ? createPacedEmbedder(ai, { logger }) : undefined;
 const notion = createNotionClient({ token, logger });
 
@@ -132,5 +136,7 @@ try {
   process.stderr.write(`Error en la importación: ${redactSecrets(err instanceof Error ? err.message : String(err), token)}\n`);
   process.exitCode = 1;
 } finally {
+  await recorder?.flush();
+  await budget?.flush();
   await pool.end();
 }

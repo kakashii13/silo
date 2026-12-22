@@ -13,14 +13,17 @@ import { finanzasRoutes } from './finanzas.js';
 import type { FinanzasAccessConfig } from '../finanzas/auth.js';
 import type { FinanzasStore } from '../finanzas/types.js';
 // API REST de la Web App (montada en /api). Toda ruta salvo /auth/* exige autenticación.
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, resolve, sep } from 'node:path';
 import { Hono, type Context } from 'hono';
 import type { Logger } from 'pino';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
+import { deleteFeedback, FEEDBACK_RATINGS, FEEDBACK_REASONS, saveFeedback } from '../ai/feedback.js';
 import { buildAnswerPrompt } from '../ai/prompts.js';
 import type { AiService } from '../ai/service.js';
+import type { Pool } from '../db/pool.js';
 import { slugify } from '../bot/commands.js';
 import { buildGcalUrl, itemDate } from '../bot/format.js';
 import {
@@ -57,6 +60,7 @@ export interface WebServices {
   system?: (identity: AuthIdentity) => Promise<Record<string,unknown>>;
   auth: WebAuthenticator;
   store: Store;
+  pool?: Pool;
   compras?: { access: ComprasAccessConfig; store?: ComprasStore; sources?: PriceSource[]; fetcher?: Fetcher };
   finanzas?: { access: FinanzasAccessConfig; store?: FinanzasStore; fetcher?: typeof fetch };
   ai: AiService;
@@ -329,6 +333,7 @@ export function createApiApp(s: WebServices): Hono<Env> {
       ...(s.finanzas?.store ? { store: s.finanzas.store } : {}),
       ...(s.finanzas?.fetcher ? { fetcher: s.finanzas.fetcher } : {}),
       ...(s.compras?.store ? { comprasStore: s.compras.store } : {}),
+      ...(s.pool ? { pool: s.pool } : {}),
       ai: s.ai,
       now: s.now,
     }),
@@ -837,13 +842,15 @@ export function createApiApp(s: WebServices): Hono<Env> {
     if(plan){
       const result=await combinedAnswer(s.store,identity.method==='none'?'':googleOwner(identity),parsed.data.area,question,plan,s.now(),tz,parsed.data.googleAI?s.ai:undefined,session.style,s.logger);
       if(result.references.length) await session.remember([result.answer,...result.references.map(r=>'['+r.n+'] '+r.title)].join('\n'),plan.services.some(k=>k!=='notes'&&k!=='tasks')?'google':'notes',plan);
-      return c.json(result);
+      const { feedbackId, ...rest } = result;
+      return c.json(s.pool && feedbackId ? result : rest);
     }
     if(c.get('identity').method!=='none' && process.env.GOOGLE_VAULT_KEY){
       const result=await askGoogle(s.store,googleOwner(c.get('identity')),parsed.data.area,question,s.now(),tz,parsed.data.googleAI?s.ai:undefined,session.enabled ? session.previous : parsed.data.previous,session);
       if(result){
         await session.remember(result.answer,'google');
-        return c.json(result);
+        const { feedbackId, ...rest } = result;
+        return c.json(s.pool && feedbackId ? result : rest);
       }
     }
     const res = await hybridSearch({ store: s.store, embedder: s.ai, logger: s.logger }, session.notesQuery, 8, parsed.data.area === 'all' ? undefined : parsed.data.area);
@@ -859,9 +866,10 @@ export function createApiApp(s: WebServices): Hono<Env> {
     }));
     if (!contexts.length) return c.json({ answer: 'No encontré notas relacionadas.', sources: [] });
     const { system, user } = buildAnswerPrompt(session.notesQuery, contexts, s.now(), tz);
+    const taskId = s.pool ? randomUUID() : undefined;
     let answer: string;
     try {
-      answer = await s.ai.answer({ system: [system,session.style].filter(Boolean).join('\n'), user });
+      answer = await s.ai.answer({ system: [system,session.style].filter(Boolean).join('\n'), user, ...(taskId ? { taskId } : {}) });
     } catch (err) {
       s.logger.error({ err }, 'Falló /api/ask');
       return c.json({ error: 'La IA no respondió. Probá la búsqueda.' }, 502);
@@ -876,7 +884,40 @@ export function createApiApp(s: WebServices): Hono<Env> {
       due_at: item.due_at,
     }));
     await session.remember(answer,'notes');
-    return c.json({ answer, sources });
+    return c.json({ answer, sources, ...(taskId ? { feedbackId: taskId } : {}) });
+  });
+
+  api.post('/ai-feedback', async (c) => {
+    if (!s.pool) return c.json({ error: 'Valoración no disponible' }, 503);
+    const parsed = z
+      .object({
+        taskId: z.string().regex(UUID_RE),
+        rating: z.enum(FEEDBACK_RATINGS),
+        reason: z.enum(FEEDBACK_REASONS).nullable().optional(),
+      })
+      .strict()
+      .refine((d) => d.rating === 'down' || d.reason == null, { message: 'El motivo solo aplica a valoraciones negativas' })
+      .safeParse(await readJson(c));
+    if (!parsed.success) return badRequest(c, 'Datos inválidos', z.flattenError(parsed.error).fieldErrors);
+    const result = await saveFeedback(s.pool, {
+      taskId: parsed.data.taskId,
+      rating: parsed.data.rating,
+      reason: parsed.data.reason ?? null,
+      channel: 'web',
+    });
+    if (!result.ok) {
+      if (result.error === 'not_found') return c.json({ error: 'Respuesta no encontrada' }, 404);
+      return badRequest(c, result.error === 'invalid_operation' ? 'Esta tarea no admite valoración' : 'Motivo inválido');
+    }
+    return c.json({ ok: true, rating: result.rating, reason: result.reason });
+  });
+
+  api.delete('/ai-feedback/:taskId', async (c) => {
+    const taskId = c.req.param('taskId');
+    if (!isUuid(taskId)) return badRequest(c, 'ID inválido');
+    if (!s.pool) return c.json({ error: 'Valoración no disponible' }, 503);
+    const result = await deleteFeedback(s.pool, taskId);
+    return c.json(result);
   });
 
   // ------------------------------------------------------------------ Proyectos

@@ -123,7 +123,7 @@ export type AskInsight = {
   priority: Priority;
   key: string;
 };
-export type AskResult = { answer: string; sources: AskSource[]; references?: AskReference[]; warnings?: string[]; insights?: AskInsight[] };
+export type AskResult = { answer: string; sources: AskSource[]; references?: AskReference[]; warnings?: string[]; insights?: AskInsight[]; feedbackId?: string };
 
 export type QuickDate = 'today18' | 'tom9' | 'mon9' | 'p2h' | 'p1w' | 'none';
 
@@ -1033,4 +1033,5 @@ export type FinanzasAskResponse = {
   isLocal: boolean;
   generatedAt: string;
   privacyNote: string;
+  feedbackId?: string;
 };

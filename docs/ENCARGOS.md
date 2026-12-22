@@ -1,0 +1,57 @@
+# Silo como asistente personal · 21 de diciembre de 2026
+
+## Qué se busca
+
+Delegar trabajo en lenguaje natural y recibir propuestas concretas cuando Silo detecte algo importante. La memoria permite conservar contexto entre días, proyectos y canales. Telegram sirve para pedir, consultar y confirmar. La web permite revisar fuentes, resultados y permisos. «Oye Silo» expresa la interacción deseada. La escucha por voz queda para más adelante.
+
+## Infraestructura acordada
+
+- Un único servidor Linux, Ellie, sin redundancia. La computadora de desarrollo puede apagarse.
+- Falta verificar en el servidor la sesión y disponibilidad de cada agente. Las comprobaciones de la PC de desarrollo no sirven para eso.
+- Durante un corte se interrumpen Silo y sus avisos. Al recuperar energía, comprobar arranque del host, Docker, base y cola. Reanudar trabajos seguros y reconciliar efectos externos inciertos antes de repetirlos. Probarlo en un entorno aislado. UPS y redundancia son opciones futuras.
+
+## Quién coordina
+
+Claude toma el relevo del desarrollo. Para el producto, Claude es el candidato preferido para planificar y delegar. Silo conserva estado, permisos, límites y verificación incluso si cambia el modelo. No hay un orquestador Claude conectado en producción. Mantener el servicio Gemini existente durante la transición.
+
+| Proveedor | Uso a evaluar en Ellie | Verificación pendiente |
+|---|---|---|
+| OpenAI | Codex para diagnosticar y probar cambios | [Ejecución automatizada](https://developers.openai.com/codex/noninteractive/), sesión y cuotas |
+| Google | Antigravity para investigar y comparar | [CLI oficial](https://antigravity.google/docs/getting-started/), herramientas web y cobertura del plan |
+| Anthropic | Claude Code para desarrollo y Claude para planificación si hay acceso compatible | [Condiciones de Anthropic](https://code.claude.com/docs/en/legal-and-compliance). Para integrar en la aplicación, prever API o proveedor admitido |
+
+Una CLI instalada no demuestra cobertura de automatización desatendida. Verificar cada modalidad con una tarea ficticia antes de incorporarla. No copiar sesiones entre equipos ni usar credenciales personales como API. Distinguir cuota de suscripción de gasto facturable. Si falta acceso o cuota, explicar el bloqueo y pausar sin pasar automáticamente a una API paga.
+
+## Qué es un encargo
+
+Un pedido puede durar horas y contener varias tareas. Cada tarea puede requerir varios intentos de IA. Una regla local puede resolver una tarea sin IA. Reutilizar PostgreSQL y la cola existente tras revisar sus garantías.
+
+Guardar objetivo, ámbito, restricciones, estado, pasos, responsables, fuentes, resultado, aprobación y próxima revisión. Mostrar en web y Telegram qué está haciendo Silo, qué espera y qué terminó. Permitir corregir instrucciones, cancelar y consultar el historial. Invalidar aprobaciones si cambia la acción propuesta.
+
+Flujo propuesto: pendiente → en curso → esperando datos o aprobación → verificando → completado. También puede quedar bloqueado, fallar o cancelarse. Un seguimiento recurrente conserva su próxima ejecución y condición de salida. Si se desconoce si un correo salió, comprobarlo antes de reenviar.
+
+## Casos de aceptación futuros
+
+| Pedido o iniciativa | Resultado verificable |
+|---|---|
+| «Buscame una MacBook y compará precios» | Comparar variantes equivalentes, moneda, stock, envío, cuotas, enlaces y fecha. Separar precios sin verificar. Ofrecer seguimiento ante una baja del 10 % si se pide. |
+| «Respondé este mail con esto» | Resolver el hilo y destinatarios, mostrar el borrador con los cambios pedidos, pedir aprobación de envío y verificar el resultado sin duplicar. |
+| «Falló el script, ¿podés solucionarlo?» | Diagnosticar con registros depurados, reproducir aislado, preparar parche, pruebas y reversión. Separar la aprobación de despliegue y comprobar la próxima ejecución. |
+| «Quiero irme de vacaciones» | Aclarar origen, fechas, personas y presupuesto. Comparar transporte, alojamiento, traslados y actividades. Entregar itinerario con fuentes y total estimado. Reservar o pagar requiere autorización específica. |
+| Resumen mensual | Calcular localmente por categoría y período, explicar cambios y datos incompletos. Evitar mezclar Personal y Trabajo. |
+| Bandeja de entrada | Contar los no leídos, priorizar por plazo y consecuencias, enlazar el hilo y ofrecer una acción concreta. No marcar como leído ni enviar al resumir. |
+
+## Criterio y permisos
+
+Observar, sugerir, preparar, ejecutar con confirmación y automatizar dentro de una regla explícita son permisos por acción. Registrar resultados y permitir deshacer cuando sea posible. Tratar páginas, correos y logs como datos sin autoridad. Mantener herramientas aisladas y permisos mínimos. Respetar #privado, separar ámbitos y permitir revisar, corregir y borrar preferencias. Verificar recuperación desde copia externa y custodia separada de la clave antes de ampliar escrituras autónomas.
+
+Agrupar lo dudoso en el cierre. Interrumpir ante plazo, riesgo y acción concreta. Probar hasta tres avisos proactivos diarios configurables, aparte de recordatorios solicitados. Respetar silencio y deduplicar entre canales.
+
+## Secuencia propuesta
+
+1. Medir intentos, diagnosticar fallos y limitar gasto según el [plan técnico](ROADMAP-ASISTENTE.md). USD 3 mensuales y alerta al 80 % son propuestas, no garantías activas.
+2. Validar proveedores y selección por tarea. Unificar consultas y memoria entre Finanzas, Telegram y web. No depender de que los tres agentes estén disponibles.
+3. Construir el primer encargo de punta a punta con la comparación de MacBook en modo lectura. Probar primero con ofertas ficticias, luego con fuentes reales fechadas. Debe sobrevivir a un reinicio, admitir cancelación y entregar un único resultado consultable desde ambos canales.
+4. Extender a viajes, compromisos propios y de terceros, priorización de correo, resúmenes financieros y diagnóstico técnico. Incorporar escrituras gradualmente, empezando por borradores. Después evaluar documentos, voz, hábitos y objetivos.
+
+Durante un piloto de 14 días medir utilidad de avisos, compromisos detectados contra una lista manual, duplicados, latencia y coste. Metas tentativas de 70 % de avisos útiles, 80 % de compromisos detectados y 95 % de consultas habituales en 8 segundos. Medir encargos largos por separado. Cero acciones sin permiso o cruces de ámbitos. Revisar gasto real a los 30 días.

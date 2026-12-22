@@ -46,6 +46,8 @@ export const configSchema = z
           .map((m) => m.trim())
           .filter(Boolean),
       ),
+    /** Límite mensual de gasto estimado en IA (mes UTC). Vacío = sin límite. */
+    AI_MONTHLY_BUDGET_USD: z.preprocess(emptyToUndefined, z.coerce.number().positive().max(10_000).optional()),
     LLM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
     OLLAMA_BASE_URL: z.string().default('http://ollama:11434/v1'),
     OLLAMA_MODEL: z.string().default('qwen2.5:3b'),

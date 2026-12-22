@@ -150,3 +150,18 @@ it("amplía el contexto y prioriza vencimientos y términos de la consulta", asy
     expect(tasks[0]?.title).toBe("Pago Atlas");
   }
 });
+it("la síntesis y su reintento comparten tarea y se avisa el rechazo", async () => {
+  const { ai, ask } = await setup();
+  const reject = vi.fn();
+  Object.assign(ai, { rejectTask: reject });
+  const point = (refs: number[]) =>
+    JSON.stringify({ points: [{ text: "Confirmar Atlas", refs, proposal: true }] });
+  const answer = vi
+    .spyOn(ai, "answer")
+    .mockResolvedValueOnce(point([99]))
+    .mockResolvedValueOnce(point([1, 2]));
+  await ask();
+  const ids = answer.mock.calls.map(([req]) => req.taskId);
+  expect(ids).toEqual([expect.any(String), ids[0]]);
+  expect(reject.mock.calls).toEqual([[ids[0]]]);
+});

@@ -1,4 +1,5 @@
-import { saveMetric } from './ai/usage.js';
+import { createBudget } from './ai/budget.js';
+import { createRecorder } from './ai/usage.js';
 import { systemReport } from './http/system.js';
 import { runBriefs, runReminderTick } from './reminders/briefs.js';
 import { readFile } from 'node:fs/promises';
@@ -49,15 +50,27 @@ async function main(): Promise<void> {
   const store = new PgStore(pool);
   const comprasStore = new PgComprasStore(pool);
   const finanzasStore = new PgFinanzasStore(pool);
-  const ai = createAiService(config, logger, metric => saveMetric(pool,metric).catch(() => {
-    logger.warn('No se pudo registrar el consumo de IA');
-  }));
+  const usage = createRecorder(pool, () => logger.warn('No se pudo registrar el consumo de IA'));
   const bot = createBot(config);
   // El envío debe vencer antes de la reserva de dos minutos, sin afectar el long polling.
   const messenger = new TelegramMessenger(new Api(config.TELEGRAM_BOT_TOKEN, { timeoutSeconds: 45 }), logger);
   const now = () => new Date();
   const schedule = scheduleConfigFrom(config);
   const chatId = config.ALLOWED_TELEGRAM_USER_ID; // en chats privados, chat_id == user_id
+  const budget = config.AI_MONTHLY_BUDGET_USD
+    ? createBudget(pool, {
+        limitUsd: config.AI_MONTHLY_BUDGET_USD,
+        onError: () => logger.warn('No se pudo conciliar el gasto de IA'),
+        onAlert: ({ kind, usedUsd, limitUsd }) => {
+          const amount = `USD ${usedUsd.toFixed(2)} de USD ${limitUsd.toFixed(2)}`;
+          const text = kind === 'threshold'
+            ? `⚠️ La IA ya usó ${amount} este mes (estimado).`
+            : `⏸️ Empecé a pausar llamadas a la IA para no pasar el límite del mes (${amount}, estimado). Lo que mandes queda guardado para revisar y los recordatorios siguen.`;
+          messenger.send(chatId, text).catch(() => logger.warn('No se pudo avisar el límite de IA'));
+        },
+      })
+    : undefined;
+  const ai = createAiService(config, logger, usage, budget);
 
   const pipelineDeps: PipelineDeps = {
     store,
@@ -141,7 +154,7 @@ async function main(): Promise<void> {
     enqueue: (id) => queue.enqueueCapture(id),
   });
 
-  setupBot(bot, { config, store, ai, messenger, logger, ingestor: () => ingestor, now });
+  setupBot(bot, { config, store, pool, ai, messenger, logger, ingestor: () => ingestor, now });
   await bot.init();
   await bot.api.setMyCommands(BOT_COMMANDS).catch((err) => logger.warn({ err }, 'No se pudieron registrar los comandos'));
 
@@ -155,9 +168,10 @@ async function main(): Promise<void> {
         auth: webAuth,
         system: identity => systemReport(pool, store, identity, {
           root: config.DATA_DIR, retentionDays: config.BACKUP_RETENTION_DAYS,
-          healthy: () => queue.healthy(), telegram: !!config.TELEGRAM_BOT_TOKEN,
+          healthy: () => queue.healthy(), telegram: !!config.TELEGRAM_BOT_TOKEN, budgetUsd: config.AI_MONTHLY_BUDGET_USD,
         }),
         store,
+        pool,
         compras: {
           access: {
             enabled: config.COMPRAS_ENABLED,
@@ -225,6 +239,8 @@ async function main(): Promise<void> {
       await ingestor.drain();
       await http.close();
       await queue.stop();
+      await usage.flush();
+      await budget?.flush();
       await pool.end();
     } catch (err) {
       logger.error({ err }, 'Error durante el apagado');

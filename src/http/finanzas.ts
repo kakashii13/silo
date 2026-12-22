@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { authorizeComprasIdentity, type ComprasAccessConfig } from '../compras/auth.js';
 // Rutas Hono de Finanzas Personales para /api/finanzas (montadas tras auth + CSRF en src/http/api.ts).
 // Aislamiento estricto: propietario único, Cache-Control no-store, rechazo de scope=work y validación Zod.
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AiService } from '../ai/service.js';
+import type { Pool } from '../db/pool.js';
 import type { ComprasStore } from '../compras/types.js';
 import {
   buildAnonymizedFinancePrompt,
@@ -27,6 +29,7 @@ export interface FinanzasRouteDeps {
   access: FinanzasAccessConfig;
   store?: FinanzasStore;
   ai?: AiService;
+  pool?: Pool;
   comprasAccess?: ComprasAccessConfig;
   comprasStore?: ComprasStore;
   now?: () => Date;
@@ -850,13 +853,15 @@ export function finanzasRoutes(deps: FinanzasRouteDeps): Hono<Env> {
       now.toISOString().slice(0, 10),
     );
     try {
-      const answer = await deps.ai.answer(prompt);
+      const taskId = deps.pool ? randomUUID() : undefined;
+      const answer = await deps.ai.answer({ ...prompt, ...(taskId ? { taskId } : {}) });
       return c.json({
         answer,
         provider: deps.ai.provider,
         isLocal: deps.ai.isLocal,
         generatedAt: now.toISOString(),
         privacyNote: PRIVACY_NOTE,
+        ...(taskId ? { feedbackId: taskId } : {}),
       });
     } catch {
       return c.json({ error: 'No se pudo obtener respuesta del asistente IA' }, 502);

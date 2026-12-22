@@ -1,6 +1,6 @@
 # 🗺️ Roadmap de Silo
 
-Estado del proyecto y plan de trabajo. Silo es un segundo cerebro personal: capturás desde Telegram (o la Web App) y Silo transcribe, clasifica, recuerda y te deja buscar o preguntar.
+Estado del proyecto y plan de trabajo. Silo evoluciona hacia un asistente personal al que podés delegar [encargos](ENCARGOS.md). El [relevo para Claude](../CLAUDE.md) comienza con la telemetría del Sprint 2.6.
 
 Leyenda: `[x]` hecho · `[ ]` pendiente.
 
@@ -91,14 +91,17 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
 
 ## Próximas entregas · 17 de diciembre de 2026
 
-La versión desplegada en Ellie corresponde al Sprint 2.5 (3207904). Pasaron 391 pruebas con PostgreSQL 17. La [auditoría de estabilidad](AUDITORIA-2026-12-17.md) documenta la base de las integraciones.
+La versión desplegada en Ellie corresponde a fc23583. Pasaron 498 pruebas con PostgreSQL 17. La [auditoría de estabilidad](AUDITORIA-2026-12-17.md) documenta la base de las integraciones.
 
 ### Sprint 2.6 · Rendimiento y calidad · Próximo
 
+- [x] Registrar cada tarea de IA y sus intentos con duración, causa, tokens y costo estimado. En producción desde el 21 de diciembre (4a43b38). Ver [Sistema](SISTEMA.md).
+- [x] Límite mensual de gasto con reserva previa, panel de tareas y telemetría de los comandos manuales. En producción desde el 21 de diciembre (fc23583), con el límite apagado hasta conocer las causas de fallo de Flash.
+- [x] Suspender temporalmente los modelos con fallos seguidos. Probado en local, sin desplegar.
 - [ ] Diagnosticar los tiempos de espera de Gemini Flash. En una prueba con dos fuentes, Flash Lite respondió tras fallar Flash y el total fue de 35,7 s.
 - [ ] Comparar Flash y Flash Lite como modelo principal con las mismas consultas. Medir latencia mediana y p95, tokens, costo, reintentos y calidad de las citas.
 - [ ] Ajustar la selección de evidencia y el presupuesto de contexto. Objetivo orientativo de 3 a 8 segundos para consultas habituales sin perder precisión.
-- [ ] Incorporar valoración positiva o negativa por respuesta y un motivo opcional.
+- [x] Incorporar valoración positiva o negativa por respuesta y un motivo opcional. Probado en local, sin desplegar.
 - [ ] Validar en móvil las tarjetas, correcciones y creación de tareas con confirmación.
 
 ### Sprint 3 · Asistente proactivo · Propuesta

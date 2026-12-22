@@ -1,11 +1,17 @@
 import { z } from 'zod';
-import { measure, type Recorder } from './usage.js';
+import { randomUUID } from 'node:crypto';
+import { errorChain, isTransientAiError, statusOf } from './errors.js';
+import { createModelBreaker, type ModelBreaker } from './breaker.js';
+import { fileTokens, textTokens, type Budget } from './budget.js';
+import { runTask, type Measure, type Recorder } from './usage.js';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { embed, embedMany, generateText, Output, type EmbeddingModel, type LanguageModel, type ModelMessage } from 'ai';
+import { embed, embedMany, generateText, Output, wrapEmbeddingModel, type LanguageModel, type ModelMessage } from 'ai';
 import type { Logger } from 'pino';
 import { EMBEDDING_DIMENSIONS, type Config } from '../config.js';
 import { classificationSchema, editPatchSchema, type Classification, type EditPatch } from './schemas.js';
+
+export { isTransientAiError };
 
 export interface AiFile {
   data: Uint8Array;
@@ -19,6 +25,8 @@ export interface ChatRequest {
   system: string;
   user: string;
   files?: AiFile[];
+  /** UUID opaco: las llamadas que lo comparten son intentos de una misma tarea en la telemetría. */
+  taskId?: string;
 }
 
 /** Servicio de IA agnóstico del proveedor. */
@@ -31,74 +39,26 @@ export interface AiService {
   classify(req: ChatRequest): Promise<Classification>;
   interpretEdit(req: ChatRequest): Promise<EditPatch>;
   answer(req: ChatRequest): Promise<string>;
+  /** La respuesta llegó pero no superó la validación de quien la pidió: el último intento cuenta como fallido. */
+  rejectTask?(taskId: string): void;
   embed(text: string, purpose: 'document' | 'query'): Promise<number[] | null>;
   /** Embeddings por lote (no bloqueante): `null` en las posiciones que no se pudieron vectorizar. */
-  embedMany?(texts: string[], purpose: 'document' | 'query'): Promise<Array<number[] | null>>;
+  embedMany?(texts: string[], purpose: 'document' | 'query', taskId?: string): Promise<Array<number[] | null>>;
 }
 
 const EMBED_TIMEOUT_MS = 30_000;
+/**
+ * Topes de salida (incluyen razonamiento) para poder acotar el costo cuando hay límite de gasto.
+ * Con archivos se transcribe el contenido, así que la salida puede ser más larga.
+ */
+const BUDGET_OUTPUT_TOKENS = 16_384;
+const BUDGET_OUTPUT_TOKENS_FILES = 32_768;
+/** Margen por el esquema de salida estructurada y los marcadores del mensaje. */
+const REQUEST_OVERHEAD_TOKENS = 4_000;
 const MAX_EMBED_CHARS = 8_000;
 const EMBED_BATCH_SIZE = 16;
 /** Los archivos (audio, imágenes, PDF) tardan más: piso de timeout por intento. */
 const MULTIMODAL_MIN_TIMEOUT_MS = 60_000;
-const MAX_CAUSE_DEPTH = 5;
-
-const TRANSIENT_NETWORK_CODES = new Set([
-  'ECONNRESET',
-  'ETIMEDOUT',
-  'ECONNREFUSED',
-  'EAI_AGAIN',
-  'ENOTFOUND',
-  'UND_ERR_CONNECT_TIMEOUT',
-  'UND_ERR_HEADERS_TIMEOUT',
-  'UND_ERR_BODY_TIMEOUT',
-  'UND_ERR_SOCKET',
-]);
-const TRANSIENT_MESSAGE_RE = /fetch failed|network|socket|timed out/i;
-
-type ErrorLike = {
-  name?: unknown;
-  message?: unknown;
-  statusCode?: unknown;
-  status?: unknown;
-  isRetryable?: unknown;
-  code?: unknown;
-  responseBody?: unknown;
-  cause?: unknown;
-  lastError?: unknown;
-};
-
-/** Recorre el error y su cadena `.cause` / `.lastError` (con tope de profundidad contra ciclos). */
-function errorChain(err: unknown): ErrorLike[] {
-  const chain: ErrorLike[] = [];
-  const seen = new Set<unknown>();
-  let current: unknown = err;
-  while (current && typeof current === 'object' && !seen.has(current) && chain.length < MAX_CAUSE_DEPTH) {
-    seen.add(current);
-    const e = current as ErrorLike;
-    chain.push(e);
-    current = e.cause ?? e.lastError;
-  }
-  return chain;
-}
-
-function statusOf(e: ErrorLike): number | undefined {
-  const raw = typeof e.statusCode === 'number' ? e.statusCode : typeof e.status === 'number' ? e.status : undefined;
-  return raw !== undefined && Number.isFinite(raw) ? raw : undefined;
-}
-
-/** true si vale la pena probar otro modelo: 5xx, 429, 408, 404 (modelo retirado), timeouts y errores de red. */
-export function isTransientAiError(err: unknown): boolean {
-  for (const e of errorChain(err)) {
-    if (e.name === 'TimeoutError' || e.name === 'AbortError') return true;
-    const status = statusOf(e);
-    if (status !== undefined && (status === 404 || status === 408 || status === 429 || status >= 500)) return true;
-    if (e.isRetryable === true) return true;
-    if (typeof e.code === 'string' && TRANSIENT_NETWORK_CODES.has(e.code)) return true;
-    if (typeof e.message === 'string' && TRANSIENT_MESSAGE_RE.test(e.message)) return true;
-  }
-  return false;
-}
 
 const SECRET_RE = /(key=|api[_-]?key["':= ]+|bearer\s+)[A-Za-z0-9._-]{8,}/gi;
 function redact(text: string): string {
@@ -140,19 +100,24 @@ export interface NamedModel<M = LanguageModel> {
 
 /** Ejecuta `run` con el primer modelo; ante errores transitorios pasa al siguiente de la lista. */
 export async function withModelFallback<T, M = LanguageModel>(
-  models: ReadonlyArray<NamedModel<M>>,
+  configured: ReadonlyArray<NamedModel<M>>,
   run: (model: M, modelName: string) => Promise<T>,
   logger: Logger,
   operation: string,
+  breaker?: ModelBreaker,
 ): Promise<T> {
+  const models = breaker?.available(configured) ?? configured;
   if (models.length === 0) throw new Error(`No hay modelos de IA configurados para ${operation}`);
   for (let i = 0; i < models.length; i++) {
     const entry = models[i]!;
     try {
       const result = await run(entry.model, entry.name);
+      breaker?.succeeded(entry.name);
       if (i > 0) logger.info({ operation, model: entry.name, fallbackIndex: i }, 'IA respondió usando modelo de fallback');
       return result;
     } catch (err) {
+      const pauseMs = breaker?.failed(entry.name, err);
+      if (pauseMs) logger.warn({ model: entry.name, pauseMin: Math.round(pauseMs / 60_000) }, 'Modelo de IA suspendido por fallos seguidos');
       if (i < models.length - 1 && isTransientAiError(err)) {
         logger.warn(
           { operation, model: entry.name, nextModel: models[i + 1]!.name, ...describeAiError(err) },
@@ -167,12 +132,26 @@ export async function withModelFallback<T, M = LanguageModel>(
   throw new Error(`withModelFallback: sin resultado para ${operation}`);
 }
 
-export function createAiService(config: Config, logger: Logger, record?: Recorder): AiService {
+/**
+ * Lee la salida estructurada dentro de la medición. Si falta o no cumple el esquema (por ejemplo, se
+ * cortó por largo), el error conserva el consumo ya informado por el proveedor.
+ */
+function readOutput<T, U>(result: { readonly output: T; readonly usage: U }): { output: T; usage: U } {
+  try {
+    return { output: result.output, usage: result.usage };
+  } catch (err) {
+    throw Object.assign(err as Error, { usage: result.usage });
+  }
+}
+
+export function createAiService(config: Config, logger: Logger, record?: Recorder, monthlyBudget?: Budget): AiService {
   let chatModels: NamedModel[];
-  let embeddingModel: EmbeddingModel;
+  let embeddingModel: Parameters<typeof wrapEmbeddingModel>[0]['model'];
   let embedOptions: (purpose: 'document' | 'query') => { providerOptions?: Record<string, Record<string, string | number>> };
   let prefixFor: (purpose: 'document' | 'query') => string = () => '';
   const provider = config.LLM_PROVIDER;
+  // Ollama corre en el servidor propio: no hay gasto que limitar.
+  const budget = provider === 'ollama' ? undefined : monthlyBudget;
 
   if (provider === 'gemini') {
     const google = createGoogleGenerativeAI({ apiKey: config.GEMINI_API_KEY });
@@ -204,10 +183,36 @@ export function createAiService(config: Config, logger: Logger, record?: Recorde
   }
 
   const multimodal = provider === 'gemini';
+  const breaker = createModelBreaker();
 
   const embeddingName = provider === 'gemini' ? config.GEMINI_EMBEDDING_MODEL : config.OLLAMA_EMBEDDING_MODEL;
+  /** Mide cada llamada real, incluidos los reintentos internos del SDK. */
+  function measuredEmbedding(measure: Measure, purpose: 'document' | 'query') {
+    return wrapEmbeddingModel({
+      model: embeddingModel,
+      middleware: {
+        specificationVersion: 'v4',
+        wrapEmbed: async ({ doEmbed, params }) => {
+          const call = { provider, model: embeddingName, operation: 'embed-' + purpose };
+          const inputTokens = params.values.reduce((n, v) => n + textTokens(v), 0);
+          return measure(call, doEmbed, await budget?.reserve(call, { inputTokens, maxOutputTokens: 0 }));
+        },
+      },
+    });
+  }
+
   function timeoutFor(req: ChatRequest): number {
     return req.files?.length ? Math.max(config.LLM_TIMEOUT_MS, MULTIMODAL_MIN_TIMEOUT_MS) : config.LLM_TIMEOUT_MS;
+  }
+
+  const outputLimit = (req: ChatRequest) => (req.files?.length ? BUDGET_OUTPUT_TOKENS_FILES : BUDGET_OUTPUT_TOKENS);
+  /** Sin límite de gasto no se toca el tope de salida del modelo. */
+  const outputCap = (req: ChatRequest) => (budget ? { maxOutputTokens: outputLimit(req) } : {});
+  /** Aparta el peor costo de la llamada. Va fuera de la medición: una negativa no es un intento. */
+  function reserveChat(model: string, req: ChatRequest) {
+    const files = multimodal ? (req.files ?? []) : [];
+    const inputTokens = textTokens(req.system) + textTokens(req.user) + files.reduce((n, f) => n + fileTokens(f), 0) + REQUEST_OVERHEAD_TOKENS;
+    return budget?.reserve({ provider, model }, { inputTokens, maxOutputTokens: outputLimit(req) });
   }
 
   function toMessages(req: ChatRequest): ModelMessage[] {
@@ -231,10 +236,11 @@ export function createAiService(config: Config, logger: Logger, record?: Recorde
     // maxRetries: 0 → cada modelo falla rápido ante 503/429 y pasamos al fallback en vez de
     // quemar el timeout en el backoff interno del AI SDK. El AbortSignal es nuevo por intento.
     async classify(req) {
-      return withModelFallback(
+      return runTask(record, { id: req.taskId ?? randomUUID(), operation: 'classify' }, ({ measure }) => withModelFallback(
         chatModels,
         async (model, name) => {
-          const result = await measure(record, provider, name, 'classify', () => generateText({
+          const hold = await reserveChat(name, req);
+          const result = await measure({ provider, model: name, operation: 'classify' }, async () => readOutput(await generateText({
             model,
             system: req.system,
             messages: toMessages(req),
@@ -242,19 +248,22 @@ export function createAiService(config: Config, logger: Logger, record?: Recorde
             temperature: 0.2,
             maxRetries: 0,
             abortSignal: AbortSignal.timeout(timeoutFor(req)),
-          }));
+            ...outputCap(req),
+          })), hold);
           return result.output;
         },
         logger,
         'classify',
-      );
+        breaker,
+      ));
     },
 
     async interpretEdit(req) {
-      return withModelFallback(
+      return runTask(record, { id: req.taskId ?? randomUUID(), operation: 'interpretEdit' }, ({ measure }) => withModelFallback(
         chatModels,
         async (model, name) => {
-          const result = await measure(record, provider, name, 'interpretEdit', () => generateText({
+          const hold = await reserveChat(name, req);
+          const result = await measure({ provider, model: name, operation: 'interpretEdit' }, async () => readOutput(await generateText({
             model,
             system: req.system,
             messages: toMessages(req),
@@ -262,19 +271,23 @@ export function createAiService(config: Config, logger: Logger, record?: Recorde
             temperature: 0,
             maxRetries: 0,
             abortSignal: AbortSignal.timeout(timeoutFor(req)),
-          }));
+            ...outputCap(req),
+          })), hold);
           return result.output;
         },
         logger,
         'interpretEdit',
-      );
+        breaker,
+      ));
     },
 
     async answer(req) {
-      return withModelFallback(
+      const operation = req.combined ? 'combined_' + req.combined : 'answer';
+      return runTask(record, { id: req.taskId ?? randomUUID(), operation: req.combined ? 'combined' : 'answer' }, ({ measure }) => withModelFallback(
         req.combined==='retry' ? chatModels.slice(-1) : chatModels,
         async (model, name) => {
-          const result = await measure(record, provider, name, req.combined ? 'combined_'+req.combined : 'answer', () => generateText({
+          const hold = await reserveChat(name, req);
+          const result = await measure({ provider, model: name, operation }, () => generateText({
             model,
             ...(req.combined && provider==='gemini' ? {output:Output.object({schema:combinedSchema,name:'silo_combined'})} : {}),
             system: req.system,
@@ -282,25 +295,35 @@ export function createAiService(config: Config, logger: Logger, record?: Recorde
             temperature: 0.3,
             maxRetries: 0,
             abortSignal: AbortSignal.timeout(timeoutFor(req)),
-          }));
+            ...outputCap(req),
+          }), hold);
           return result.text.trim();
         },
         logger,
         'answer',
-      );
+        breaker,
+      ));
+    },
+
+    rejectTask(taskId) {
+      record?.reject(taskId);
     },
 
     async embed(text, purpose) {
       const value = `${prefixFor(purpose)}${text}`.slice(0, MAX_EMBED_CHARS).trim();
       if (!value) return null;
       try {
-        const { embedding } = await measure(record, provider, embeddingName, 'embed-' + purpose, () => embed({
-          model: embeddingModel,
-          value,
-          maxRetries: 1,
-          abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
-          ...embedOptions(purpose),
-        }));
+        const { embedding } = await runTask(record, { id: randomUUID(), operation: 'embed-' + purpose }, async ({ measure, fail }) => {
+          const result = await embed({
+            model: measuredEmbedding(measure, purpose),
+            value,
+            maxRetries: 1,
+            abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
+            ...embedOptions(purpose),
+          });
+          if (result.embedding.length !== EMBEDDING_DIMENSIONS) fail('invalid_output');
+          return result;
+        });
         if (embedding.length !== EMBEDDING_DIMENSIONS) {
           logger.warn(
             { got: embedding.length, expected: EMBEDDING_DIMENSIONS },
@@ -315,7 +338,7 @@ export function createAiService(config: Config, logger: Logger, record?: Recorde
       }
     },
 
-    async embedMany(texts, purpose) {
+    async embedMany(texts, purpose, taskId) {
       const out: Array<number[] | null> = texts.map(() => null);
       for (let start = 0; start < texts.length; start += EMBED_BATCH_SIZE) {
         const batch = texts
@@ -324,13 +347,19 @@ export function createAiService(config: Config, logger: Logger, record?: Recorde
           .filter((b) => b.value);
         if (batch.length === 0) continue;
         try {
-          const { embeddings } = await measure(record, provider, embeddingName, 'embed-' + purpose, () => embedMany({
-            model: embeddingModel,
-            values: batch.map((b) => b.value),
-            maxRetries: 1,
-            abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
-            ...embedOptions(purpose),
-          }));
+          // Cada lote es una tarea: un lote nuevo no es un reintento del anterior.
+          const id = taskId && texts.length <= EMBED_BATCH_SIZE ? taskId : randomUUID();
+          const { embeddings } = await runTask(record, { id, operation: 'embed-' + purpose }, async ({ measure, fail }) => {
+            const result = await embedMany({
+              model: measuredEmbedding(measure, purpose),
+              values: batch.map((b) => b.value),
+              maxRetries: 1,
+              abortSignal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
+              ...embedOptions(purpose),
+            });
+            if (batch.some((_, j) => result.embeddings[j]?.length !== EMBEDDING_DIMENSIONS)) fail('invalid_output');
+            return result;
+          });
           batch.forEach((b, j) => {
             const vec = embeddings[j];
             if (vec && vec.length === EMBEDDING_DIMENSIONS) out[b.idx] = vec;

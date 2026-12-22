@@ -1,21 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import pg from 'pg';
-import { measure, saveMetric, usageReport } from '../src/ai/usage.js';
+import { saveRun, usageReport, type Attempt } from '../src/ai/usage.js';
 import { systemReport } from '../src/http/system.js';
 import { googleOwner, vault } from '../src/http/google.js';
 import { FakeStore } from './helpers/fakes.js';
-
-it('registra solo consumo y errores sin cambiar el resultado del proveedor', async () => {
-  const record = vi.fn().mockRejectedValue(new Error('db'));
-  const call = async () => ({text:'privado',usage:{inputTokens:100,outputTokens:10}});
-  expect((await measure(record,'gemini','m','answer',call)).text).toBe('privado');
-  await expect(measure(record,'gemini','m','answer',async()=>{throw new Error('fallo')})).rejects.toThrow('fallo');
-  expect(record.mock.calls[1]?.[0].failed).toBe(true);
-  expect(JSON.stringify(record.mock.calls)).not.toContain('privado');
-});
 
 it.skipIf(!process.env.SILO_TEST_DATABASE_URL)('agrega métricas concurrentes por día y protege datos privados', async () => {
   const schema = 'system_test_' + process.pid + '_' + Date.now();
@@ -28,12 +20,14 @@ it.skipIf(!process.env.SILO_TEST_DATABASE_URL)('agrega métricas concurrentes po
   try {
     await pool.query('CREATE SCHEMA '+schema);
     await pool.query(await readFile('src/db/migrations/004_ai_usage.sql','utf8'));
+    await pool.query(await readFile('src/db/migrations/009_ai_tasks.sql','utf8'));
     await pool.query('CREATE TABLE settings(key text PRIMARY KEY,value jsonb); CREATE TABLE reminders(id uuid,status text, attempts int);');
     await pool.query("INSERT INTO reminders VALUES(gen_random_uuid(),'sent',1),(gen_random_uuid(),'scheduled',5),(gen_random_uuid(),'snoozed',0)");
-    const base={provider:'gemini',model:'gemini-3.5-flash',operation:'answer',failed:false};
-    await Promise.all(Array.from({length:5},()=>saveMetric(pool,{...base,usage:{inputTokens:100,outputTokens:50}})));
-    await saveMetric(pool,{...base,operation:'classify',failed:true});
-    await saveMetric(pool,{...base,operation:'embed-query',model:'gemini-embedding-001',usage:{tokens:20}});
+    const base:Attempt={provider:'gemini',model:'gemini-3.5-flash',operation:'answer',startedAt:new Date(),durationMs:5,cause:null,httpStatus:null,inputTokens:100,outputTokens:50};
+    const save=(a:Attempt)=>saveRun(pool,{id:randomUUID(),operation:a.operation,startedAt:a.startedAt,durationMs:5,cause:a.cause,attempts:[a]});
+    await Promise.all(Array.from({length:5},()=>save(base)));
+    await save({...base,operation:'classify',cause:'server',httpStatus:503,inputTokens:null,outputTokens:null});
+    await save({...base,operation:'embed-query',model:'gemini-embedding-001',inputTokens:20,outputTokens:0});
     const rows=await usageReport(pool);
     expect(rows[0]).toMatchObject({input:500,output:250,usd:0.003,calls:5});
     expect(rows.find(r=>r.operation==='classify')).toMatchObject({unknown:1,errors:1,usd:null});

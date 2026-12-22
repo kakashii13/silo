@@ -6,7 +6,9 @@
 // Uso: pnpm reindex [--dry-run] [--missing-only]  ·  en producción: pnpm reindex:prod
 //   --missing-only: sólo ítems sin embedding o con chunks sin vector (no re-vectoriza lo ya hecho).
 import { createPacedEmbedder, indexItemPaced } from '../ai/embed-paced.js';
+import { createBudget } from '../ai/budget.js';
 import { createAiService } from '../ai/service.js';
+import { createRecorder } from '../ai/usage.js';
 import { loadConfig } from '../config.js';
 import { createLogger } from '../logger.js';
 import { buildItemChunks } from '../search/chunker.js';
@@ -21,7 +23,9 @@ const config = loadConfig();
 const logger = createLogger(config.LOG_LEVEL, false);
 const pool = createPool(config.DATABASE_URL, 2);
 const store = new PgStore(pool);
-const ai = createAiService(config, logger);
+const recorder = createRecorder(pool, () => logger.warn('No se pudo registrar el consumo de IA'));
+const budget = config.AI_MONTHLY_BUDGET_USD ? createBudget(pool, { limitUsd: config.AI_MONTHLY_BUDGET_USD }) : undefined;
+const ai = createAiService(config, logger, recorder, budget);
 const embedder = createPacedEmbedder(ai, { logger });
 
 let scanned = 0;
@@ -86,5 +90,7 @@ try {
   logger.error({ err }, 'Error reindexando');
   process.exitCode = 1;
 } finally {
+  await recorder.flush();
+  await budget?.flush();
   await pool.end();
 }

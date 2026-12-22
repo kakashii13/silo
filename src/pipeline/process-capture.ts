@@ -267,7 +267,7 @@ async function classifyCapture(
     capture.created_at instanceof Date && !Number.isNaN(capture.created_at.getTime()) ? capture.created_at : deps.now();
   const system = buildClassificationSystemPrompt({ now: referenceNow, timezone: config.timezone, projects, overrides, corrections });
   const user = buildClassificationUserPrompt({ text: capture.raw_text ?? '', attachments: promptAttachments, forwardedFrom });
-  const result = await ai.classify({ system, user, files });
+  const result = await ai.classify({ system, user, files, taskId: capture.id }); // mismo id si la cola reintenta
 
   // Guardamos transcripciones / descripciones devueltas por el modelo multimodal.
   for (const ex of result.attachment_extractions ?? []) {

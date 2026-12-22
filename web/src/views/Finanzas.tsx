@@ -22,6 +22,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { AnswerFeedback } from '../components/AnswerFeedback';
 import { Markdown } from '../components/Markdown';
 import { Badge, Button, cx, Empty, ErrorBox, Loading, SectionHead, Segmented } from '../components/ui';
 import { api, qs } from '../lib/api';
@@ -1102,6 +1103,7 @@ function AsistenteIaTab({
         {askResult ? (
           <div className="mt-4 rounded-xl border border-line bg-surface-2/60 p-4">
             <Markdown source={askResult.answer} className="text-sm" />
+            <AnswerFeedback key={askResult.feedbackId} feedbackId={askResult.feedbackId} />
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-[0.72rem] text-fg-3">
               <span>{askResult.privacyNote}</span>
               <span className="inline-flex items-center gap-1.5">

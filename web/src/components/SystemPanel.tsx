@@ -16,9 +16,28 @@ type System = {
   google: { scope: 'work' | 'personal'; services: string[]; calendarWrite: boolean; gmailWrite: boolean }[] | null;
   backups: { count: number; latest: string | null; bytes: number; retentionDays: number } | null;
   ai: { operation: string; model: string; calls: number; errors: number; input: number; output: number; unknown: number; usd: number | null }[] | null;
+  aiTasks: {
+    today: PeriodTaskStats;
+    month: PeriodTaskStats;
+    causes: { model: string; cause: string; attempts: number }[];
+    ratings?: { model: string; up: number; down: number }[];
+  } | null;
+  aiBudget: { limitUsd: number; spent: number; uncertain: number; held: number; refused: boolean } | null;
   jobs: { name: string; state: string; at: string }[] | null;
   briefs: { kind: string; at: string; state: string; attempts: number }[] | null;
   reminders: { pending: number; sent: number; failed: number } | null;
+};
+
+type PeriodTaskStats = {
+  tasks: number;
+  resolved: number;
+  failed: number;
+  attempts: number;
+  retries: number;
+  usd: number;
+  unknownCost: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
 };
 
 const num = new Intl.NumberFormat('es');
@@ -59,6 +78,19 @@ const NAMES: Record<string,string> = {
   'dispatch-reminders':'Recordatorios', 'daily-backup':'Respaldo diario', 'morning-briefing':'Informe matinal',
   'evening-review':'Cierre del día', 'weekly-review':'Revisión semanal', 'process-capture':'Capturas',
   classify:'Clasificación', interpretEdit:'Correcciones', answer:'Respuestas', 'embed-document':'Indexación', 'embed-query':'Búsqueda',
+  combined:'Síntesis combinada', combined_initial:'Síntesis inicial', combined_retry:'Reintento de síntesis',
+};
+const CAUSES: Record<string, string> = {
+  timeout: 'Tiempo agotado',
+  rate_limit: 'Límite de cuota',
+  server: 'Error del proveedor',
+  network: 'Error de red',
+  auth: 'Autenticación',
+  model_not_found: 'Modelo no disponible',
+  bad_request: 'Pedido inválido',
+  invalid_output: 'Respuesta inválida',
+  budget: 'Límite de gasto',
+  unknown: 'Desconocido',
 };
 const STATE: Record<string, string> = { created:'en cola', completed:'completado', active:'en curso', retry:'reintento', pending: 'pendiente', sent: 'enviado', cancelled: 'cancelado', failed: 'fallido' };
 const KIND: Record<string, string> = { slot: 'Franja', meeting: 'Reunión' };
@@ -84,6 +116,18 @@ function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: 
 }
 
 const none = <p className="text-fg-3">Sin datos.</p>;
+
+function rate(p: PeriodTaskStats): string {
+  return p.tasks === 0 ? '—' : `${Math.round((p.resolved / p.tasks) * 100)} %`;
+}
+
+function ms(v: number | null): string {
+  return v == null ? '—' : `${num.format(Math.round(v))} ms`;
+}
+
+function costLabel(p: PeriodTaskStats): string {
+  return `${usd.format(p.usd)}${p.unknownCost > 0 ? ' (parcial)' : ''}`;
+}
 
 export function SystemPanel() {
   const [data, set] = useState<System | null>(null);
@@ -184,6 +228,65 @@ export function SystemPanel() {
 
           <Section title="IA · últimos 30 días">
             <p className="text-xs text-fg-3">Desde la activación, en días UTC. Estimación en USD a precios de referencia, sin descuentos ni cuotas gratuitas.</p>
+            {data.aiBudget ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge tone={data.aiBudget.refused ? 'danger' : data.aiBudget.spent + data.aiBudget.uncertain >= data.aiBudget.limitUsd * 0.8 ? 'warn' : 'ok'}>
+                  Límite del mes: {usd.format(data.aiBudget.spent + data.aiBudget.uncertain)} de {usd.format(data.aiBudget.limitUsd)}
+                </Badge>
+                {data.aiBudget.uncertain ? <span className="text-xs text-fg-3">Incluye {usd.format(data.aiBudget.uncertain)} de llamadas sin consumo informado</span> : null}
+                {data.aiBudget.refused ? <span className="text-xs text-danger">Este mes se pausaron llamadas por el límite</span> : null}
+              </div>
+            ) : null}
+            {data.aiTasks ? (
+              <div className="flex flex-col gap-2">
+                <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <Stat
+                    label="Consumo hoy (UTC)"
+                    value={costLabel(data.aiTasks.today)}
+                    hint={`${num.format(data.aiTasks.today.tasks)} tareas · ${num.format(data.aiTasks.today.attempts)} intentos${data.aiTasks.today.unknownCost ? ` · ${num.format(data.aiTasks.today.unknownCost)} sin costo` : ''}`}
+                  />
+                  <Stat
+                    label="Consumo mes (UTC)"
+                    value={costLabel(data.aiTasks.month)}
+                    hint={`${num.format(data.aiTasks.month.tasks)} tareas · ${num.format(data.aiTasks.month.attempts)} intentos${data.aiTasks.month.unknownCost ? ` · ${num.format(data.aiTasks.month.unknownCost)} sin costo` : ''}`}
+                  />
+                  <Stat
+                    label="Tareas resueltas"
+                    value={`${rate(data.aiTasks.today)} · ${rate(data.aiTasks.month)}`}
+                    hint={`Hoy ${num.format(data.aiTasks.today.resolved)}/${num.format(data.aiTasks.today.tasks)} · Mes ${num.format(data.aiTasks.month.resolved)}/${num.format(data.aiTasks.month.tasks)}`}
+                  />
+                  <Stat
+                    label="Reintentos (hoy / mes)"
+                    value={`${num.format(data.aiTasks.today.retries)} / ${num.format(data.aiTasks.month.retries)}`}
+                  />
+                  <Stat
+                    label="Latencia p50 / p95 (mes)"
+                    value={`${ms(data.aiTasks.month.p50Ms)} / ${ms(data.aiTasks.month.p95Ms)}`}
+                    hint={`Hoy: ${ms(data.aiTasks.today.p50Ms)} / ${ms(data.aiTasks.today.p95Ms)}`}
+                  />
+                </dl>
+                {data.aiTasks.causes.length ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-fg-3">Fallos (7 d):</span>
+                    {data.aiTasks.causes.map((c, i) => (
+                      <Badge key={i} tone="danger" title={`${c.model} · ${c.cause}`}>
+                        {CAUSES[c.cause] ?? c.cause} · {c.model} ({num.format(c.attempts)})
+                      </Badge>
+                    ))}
+                  </div>
+                ) : null}
+                {data.aiTasks.ratings?.length ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-fg-3">Valoraciones (30 d):</span>
+                    {data.aiTasks.ratings.map((r) => (
+                      <Badge key={r.model} tone={r.down > r.up ? 'warn' : 'neutral'} title={`${r.model}: ${r.up} positivas, ${r.down} negativas`}>
+                        {r.model} · 👍 {num.format(r.up)} / 👎 {num.format(r.down)}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {data.ai?.length ? (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[28rem] text-left text-[0.8rem] tabular-nums">

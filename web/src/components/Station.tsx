@@ -1,5 +1,6 @@
 import { MailExplorer } from './MailExplorer';
 import { Summary } from './Summary';
+import { AnswerFeedback } from './AnswerFeedback';
 import { AskExtras, CombineControls, useCombine } from './CombinedAsk';
 import type { AskInsight, AskReference } from '../lib/types';
 import { AskInsights } from './AskInsights';
@@ -73,7 +74,7 @@ function Voice() {
   const [sources, setSources] = useState<WorkspaceRow[]>([]);
   const [allow, setAllow] = useState(false);
   const combine = useCombine();
-  const [extras, setExtras] = useState<{ references?: AskReference[]; warnings?: string[]; insights?: AskInsight[]; area?: 'work' | 'personal' | 'all' }>({});
+  const [extras, setExtras] = useState<{ references?: AskReference[]; warnings?: string[]; insights?: AskInsight[]; area?: 'work' | 'personal' | 'all'; feedbackId?: string }>({});
   const [text, setText] = useState('');
   const [answer, reply] = useState('');
   const [busy, setBusy] = useState(false);
@@ -120,7 +121,7 @@ function Voice() {
       if (ask) {
         setAllow(false);
         const askedScope = scope;
-        const result = await post<{ answer: string; rows?: WorkspaceRow[]; references?: AskReference[]; warnings?: string[]; insights?: AskInsight[] }>('/ask', {
+        const result = await post<{ answer: string; rows?: WorkspaceRow[]; references?: AskReference[]; warnings?: string[]; insights?: AskInsight[]; feedbackId?: string }>('/ask', {
           question: text,
           previous: history[0] && Date.now() - history[0].at < 600000 ? history[0].question : '',
           area: scope,
@@ -129,7 +130,7 @@ function Voice() {
         });
         if (askedScope !== scopeRef.current) return;
         reply(result.answer);
-        setExtras({ references: result.references, warnings: result.warnings, insights: result.insights, area: askedScope });
+        setExtras({ references: result.references, warnings: result.warnings, insights: result.insights, area: askedScope, feedbackId: result.feedbackId });
         if (saved?.enabled) await refreshMemory(undefined,false);
         else remember((old) => [{ question: text, answer: result.answer, at: Date.now() }, ...old].slice(0, 6));
         setText('');
@@ -274,6 +275,7 @@ function Voice() {
         {busy ? 'Procesando…' : extras.insights?.length ? <AskInsights insights={extras.insights} area={extras.area ?? 'all'} /> : <Summary text={answer} />}
       </div>
       {!busy && answer && <AskExtras references={extras.references} warnings={extras.warnings} />}
+      {!busy && answer && extras.feedbackId && <AnswerFeedback key={extras.feedbackId} feedbackId={extras.feedbackId} />}
       {sources.length > 0 && (
         <details>
           <summary className="cursor-pointer text-accent">Ver fuentes y crear tareas</summary>
