@@ -292,7 +292,7 @@ describe.skipIf(!process.env.SILO_TEST_DATABASE_URL)('encargos del bot sobre Pos
   beforeAll(async () => {
     await pool.query(`CREATE SCHEMA ${schema}`);
     const dir = 'src/db/migrations/';
-    for (const file of (await readdir(dir)).filter((f) => f.includes('encargos')).sort()) await pool.query(await readFile(dir + file, 'utf8'));
+    for (const file of (await readdir(dir)).filter((f) => f.includes('encargo')).sort()) await pool.query(await readFile(dir + file, 'utf8'));
   });
   afterAll(async () => {
     await pool.query(`DROP SCHEMA ${schema} CASCADE`);

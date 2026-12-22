@@ -140,7 +140,7 @@ describe.skipIf(!process.env.SILO_TEST_DATABASE_URL)('agente dentro del motor de
     await pool.query(`CREATE SCHEMA ${schema}`);
     const dir = await mkdtemp(join(tmpdir(), 'silo-mig-'));
     try {
-      await copyFile('src/db/migrations/012_encargos.sql', join(dir, '012_encargos.sql'));
+      for (const file of ['012_encargos.sql', '013_encargo_origin.sql']) await copyFile(`src/db/migrations/${file}`, join(dir, file));
       await runMigrations(pool, silentLogger, dir);
     } finally {
       await rm(dir, { recursive: true, force: true });
