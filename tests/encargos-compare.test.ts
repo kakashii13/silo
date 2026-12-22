@@ -232,3 +232,12 @@ describe('encargos/compareExecutor', () => {
     expect(() => compareExecutor.finish(ctx)).toThrow('Cancelado por usuario');
   });
 });
+
+it('aclara la moneda del tope antes de filtrar y retoma con la respuesta', async () => {
+  const constraints = { maxPrice: 2000 };
+  const first = await runFullExecutor({ constraints });
+  expect(first.stoppedAt?.outcome).toMatchObject({ type: 'ask', question: expect.stringMatching(/ARS.*USD/) });
+  const resumed = await runFullExecutor({ constraints, answers: ['En dólares'] });
+  expect(resumed.result?.groups.length).toBeGreaterThan(0);
+  expect(resumed.result?.groups.every(group => group.currency === 'USD')).toBe(true);
+});

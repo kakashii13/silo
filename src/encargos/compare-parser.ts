@@ -263,7 +263,10 @@ export function parseCompareRequest(ctx: Pick<StepContext, 'goal' | 'constraints
     ...normalized.required,
   };
 
-  const currency = normalized.currency ?? extractCurrencyFromText(combinedText);
+  const currency = normalized.currency ?? extractCurrencyFromText(ctx.answers.at(-1) ?? '') ?? extractCurrencyFromText(combinedText);
+  if (normalized.maxPrice !== null && !currency) {
+    return { status: 'ask', question: '¿El tope está en pesos argentinos (ARS) o dólares (USD)?' };
+  }
 
   return {
     status: 'ready',
