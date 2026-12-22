@@ -81,8 +81,9 @@ describe.skipIf(!process.env.SILO_TEST_DATABASE_URL)('encargos sobre Postgres re
     await pool.query(`CREATE SCHEMA ${schema}`);
     const dir = await mkdtemp(join(tmpdir(), 'silo-mig-'));
     try {
-      await copyFile('src/db/migrations/012_encargos.sql', join(dir, '012_encargos.sql'));
-      expect(await runMigrations(pool, silentLogger, dir)).toEqual(['012_encargos.sql']);
+      const files = ['012_encargos.sql', '013_encargo_origin.sql'];
+      for (const file of files) await copyFile(`src/db/migrations/${file}`, join(dir, file));
+      expect(await runMigrations(pool, silentLogger, dir)).toEqual(files);
       expect(await runMigrations(pool, silentLogger, dir)).toEqual([]);
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -418,6 +419,30 @@ describe.skipIf(!process.env.SILO_TEST_DATABASE_URL)('encargos sobre Postgres re
     expect(edited).toMatchObject({ status: 200, body: { item: { revision: 2, goal: 'Otra' } } });
     expect((await call(`/${id}/cancel?scope=personal`, { revision: 1 })).status).toBe(409);
     expect((await call(`/${id}/cancel?scope=personal`, { revision: 2 })).body.item.status).toBe('cancelled');
+  });
+
+  it('API: requestId repite el mismo encargo y no revela el de otro ámbito', async () => {
+    const app = webApp(engine());
+    const post = async (scope: string, body: object) => {
+      const res = await app.request(`/api/encargos?scope=${scope}`, { method: 'POST', headers: HEADERS, body: JSON.stringify(body) });
+      return { status: res.status, body: (await res.json()) as { item: Encargo; error?: string } };
+    };
+    const requestId = 'a3bb189e-8bf9-4c4f-9e2b-3a1d5c7e9f01';
+    const both = await Promise.all([1, 2].map(() => post('personal', { goal: 'MacBook', requestId })));
+    expect(both.map((r) => r.status)).toEqual([201, 201]);
+    expect(both[0]!.body).toEqual(both[1]!.body);
+    const { id } = both[0]!.body.item;
+    // El UUID vale igual en mayúsculas, y el pedido original no cambia aunque el texto sea otro.
+    expect((await post('personal', { goal: 'Otro texto', requestId: requestId.toUpperCase() })).body.item).toMatchObject({ id, goal: 'MacBook' });
+    const conflict = await post('work', { goal: 'MacBook', requestId });
+    expect(conflict.status).toBe(409);
+    expect(Object.keys(conflict.body)).toEqual(['error']);
+    expect(JSON.stringify(conflict.body)).not.toMatch(new RegExp(`${id}|${requestId}|MacBook|personal`));
+    // Sin requestId sigue como antes: cada envío es un encargo.
+    expect((await post('personal', { goal: 'MacBook' })).body.item.id).not.toBe(id);
+    for (const bad of [{ requestId: 'x' }, { requestId: null }, { requestId, channel: 'telegram' }, { origin: { channel: 'telegram', key: '1:2' } }])
+      expect((await post('personal', { goal: 'MacBook', ...bad })).status).toBe(400);
+    expect((await pool.query('SELECT origin_channel, origin_key FROM encargos WHERE origin_key IS NOT NULL')).rows).toEqual([{ origin_channel: 'web', origin_key: requestId }]);
   });
 
   it('la reversión documentada elimina solo las tablas nuevas', async () => {
