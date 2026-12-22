@@ -40,7 +40,7 @@ export function SiloLauncher({ floating }: { floating?: boolean }) {
       title="Consultar esta vista"
       data-testid="silo-launcher"
       className={cx(
-        'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[0.85rem] font-medium text-accent transition-colors',
+        'inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-[0.85rem] font-medium text-accent transition-colors md:h-9 md:min-w-0 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11',
         open ? 'border-accent/50 bg-accent/20' : 'border-accent/25 bg-accent/10 hover:bg-accent/20',
         floating && 'silo-launcher-floating silo-glass',
       )}
@@ -57,7 +57,7 @@ export function SiloAskButton({ onAsk, children }: { onAsk: () => void; children
     <button
       type="button"
       onClick={onAsk}
-      className="inline-flex min-h-9 items-center gap-2 rounded-xl bg-accent/10 px-3 py-1.5 text-left text-[0.85rem] font-medium text-accent transition-colors hover:bg-accent/20"
+      className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent/10 px-3 py-1.5 text-left text-[0.85rem] font-medium text-accent transition-colors hover:bg-accent/20 md:min-h-9 [@media(pointer:coarse)]:min-h-11"
     >
       <Sparkle className="size-4 shrink-0" aria-hidden />
       {children}

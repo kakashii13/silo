@@ -1,16 +1,17 @@
 // Encargos: trabajo delegado que Silo sigue hasta terminarlo o necesitar una decisión. Lista, alta y detalle.
 import { ArrowLeft, Ban, Check, Circle, ClipboardCheck, FlaskConical, Loader2, Pencil, Plus, RotateCcw, Send, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { EncargoForm, type EncargoBody } from '../components/EncargoForm';
 import { EncargoResult } from '../components/EncargoResult';
 import { EncargoRow } from '../components/EncargoRow';
 import { LoadError } from '../components/LoadState';
 import { SiloAskButton } from '../components/SiloPanel';
 import { useToast } from '../components/Toast';
-import { Badge, Button, cx, Empty, ErrorBox, Field, Loading, Notice, PageHeader, SCOPE_ICONS, SectionHead } from '../components/ui';
+import { Badge, Button, cx, Empty, ErrorBox, Field, Loading, Notice, PageHeader, SectionHead } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useApp } from '../lib/app';
 import { encargoContext } from '../lib/contextos';
+import { createEncargoRequestGuard, type EncargoRequestGuard } from '../lib/encargoRequest';
 import {
   areasFor,
   byUpdated,
@@ -46,22 +47,7 @@ function StatusBadge({ status }: { status: EncargoStatus }) {
 }
 
 export function Encargos({ open }: { open?: { area: EncargoArea; id: string } | undefined }) {
-  const { scope, setScope } = useApp();
   if (!open) return <EncargosList />;
-  // Un enlace a otro ámbito no se consulta ni cambia el filtro sin pedirlo.
-  if (scope !== 'all' && scope !== open.area) {
-    return (
-      <Empty icon={SCOPE_ICONS[open.area]} title={`Este encargo es de ${SCOPE_LABELS[open.area]}`}>
-        <p className="mb-3">Estás viendo {SCOPE_LABELS[scope]}.</p>
-        <div className="flex flex-wrap justify-center gap-2">
-          <Button onClick={() => go('#encargos')}>Ver encargos de {SCOPE_LABELS[scope]}</Button>
-          <Button variant="primary" onClick={() => setScope(open.area)}>
-            Cambiar a {SCOPE_LABELS[open.area]}
-          </Button>
-        </div>
-      </Empty>
-    );
-  }
   return <EncargoDetail key={`${open.area}/${open.id}`} area={open.area} id={open.id} />;
 }
 
@@ -146,17 +132,26 @@ function CreateEncargo({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const area = scope === 'all' ? chosen : scope;
+  const guardRef = useRef<EncargoRequestGuard | null>(null);
+  if (!guardRef.current) guardRef.current = createEncargoRequestGuard();
 
   const create = async (body: EncargoBody) => {
+    const requestId = guardRef.current!.begin({ area, ...body });
+    if (!requestId) return;
     setBusy(true);
     setError(null);
     try {
-      const { item } = await api<{ item: Encargo }>(encargosPath(area), { method: 'POST', body });
+      const { item } = await api<{ item: Encargo }>(encargosPath(area), { method: 'POST', body: { ...body, requestId } });
+      guardRef.current!.succeed();
       toast('Encargo creado');
       go(encargoHref(item));
     } catch (e) {
-      // Sin respuesta no se sabe si llegó a crearse: repetir a ciegas podría duplicarlo.
-      setError(e instanceof ApiError && e.status === 0 ? 'Se cortó la conexión y no sabemos si el encargo se creó. Revisá la lista antes de volver a enviarlo.' : errorText(e));
+      guardRef.current!.fail();
+      setError(
+        e instanceof ApiError && e.status === 0
+          ? 'Se cortó la conexión. Conservamos tu pedido: podés reintentar sin duplicarlo.'
+          : errorText(e),
+      );
       setBusy(false);
     }
   };
@@ -205,7 +200,7 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
 
   const fromActivity = new URLSearchParams(location.hash.split('?')[1]).get('desde') === 'actividad';
   const back = (
-    <a href={fromActivity ? '#actividad' : '#encargos'} className="inline-flex min-h-8 items-center gap-1.5 self-start text-sm text-fg-3 hover:text-fg">
+    <a href={fromActivity ? '#actividad' : '#encargos'} className="inline-flex min-h-11 items-center gap-1.5 self-start text-sm text-fg-3 hover:text-fg md:min-h-8 [@media(pointer:coarse)]:min-h-11">
       <ArrowLeft className="size-4" aria-hidden />
       {fromActivity ? 'Actividad' : 'Encargos'}
     </a>
@@ -214,7 +209,21 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
     return (
       <div className="flex flex-col gap-4">
         {back}
-        {missing ? <Empty icon={ClipboardCheck} title={`No encontramos este encargo en ${SCOPE_LABELS[area]}`} /> : error ? <LoadError message={error.message} onRetry={reload} /> : <Loading label="Cargando encargo…" />}
+        {missing ? (
+          <Empty icon={ClipboardCheck} title={`No encontramos este encargo en ${SCOPE_LABELS[area]}`}>
+            <p className="mb-3">Puede haber sido eliminado o pertenecer a otro ámbito.</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={reload}>Actualizar</Button>
+              <Button variant="primary" onClick={() => go('#encargos')}>
+                Ver encargos
+              </Button>
+            </div>
+          </Empty>
+        ) : error ? (
+          <LoadError message={error.message} onRetry={reload} />
+        ) : (
+          <Loading label="Cargando encargo…" />
+        )}
       </div>
     );
   }
@@ -260,8 +269,11 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
       </header>
 
       {actionError ? (
-        <div role="alert">
+        <div role="alert" className="flex flex-col gap-2">
           <ErrorBox>{actionError}</ErrorBox>
+          <Button size="sm" variant="ghost" className="self-start" onClick={reload}>
+            Actualizar
+          </Button>
         </div>
       ) : null}
 
@@ -415,7 +427,7 @@ function History({ item }: { item: Encargo }) {
   if (!item.events.length) return null;
   return (
     <details className="rounded-xl border border-line px-4 py-3">
-      <summary className="cursor-pointer text-sm font-medium text-fg-2">Historial ({item.events.length})</summary>
+      <summary className="-mx-4 -my-3 flex min-h-11 cursor-pointer items-center px-4 py-3 text-sm font-medium text-fg-2 md:min-h-0 [@media(pointer:coarse)]:min-h-11">Historial ({item.events.length})</summary>
       <ol className="mt-3 flex flex-col gap-2 text-sm">
         {[...item.events].reverse().map((e, i) => (
           <li key={i} className="flex flex-col sm:flex-row sm:gap-3">

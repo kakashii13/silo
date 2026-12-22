@@ -25,7 +25,10 @@ export function ProjectChip({ project, className }: { project: Project; classNam
         openProject(project.slug);
       }}
       onKeyDown={(e) => e.stopPropagation()}
-      className={cx('inline-flex min-w-0 items-center gap-1 rounded-md px-1 -mx-1 text-fg-3 transition-colors hover:bg-hover hover:text-fg', className)}
+      className={cx(
+        'inline-flex min-w-0 items-center gap-1 rounded-md px-1 -mx-1 text-fg-3 transition-colors hover:bg-hover hover:text-fg max-md:-mx-2 max-md:-my-3 max-md:min-h-11 max-md:px-2 [@media(pointer:coarse)]:-mx-2 [@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-2',
+        className,
+      )}
     >
       <FolderClosed className="size-3.5 shrink-0" aria-hidden />
       <span className="truncate">{project.name}</span>

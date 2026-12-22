@@ -104,7 +104,7 @@ export function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void })
           setOpen((v) => !v);
         }}
         className={cx(
-          'grid size-9 place-items-center rounded-lg text-fg-3 transition hover:bg-hover hover:text-fg',
+          'grid size-11 place-items-center rounded-lg text-fg-3 transition hover:bg-hover hover:text-fg md:size-9 [@media(pointer:coarse)]:size-11',
           open ? 'bg-hover text-fg' : 'md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100',
         )}
       >
@@ -114,7 +114,7 @@ export function SnoozeMenu({ item, onDone }: { item: Item; onDone: () => void })
         <div role="menu" className="absolute top-9 right-0 z-30 w-44 rounded-xl border border-line bg-surface p-1 shadow-pop" onClick={(e) => e.stopPropagation()}>
           <div className="px-2.5 pt-1.5 pb-1 text-[0.72rem] font-semibold tracking-wide text-fg-3 uppercase">Posponer</div>
           {SNOOZE_OPTIONS.map(([opt, label]) => (
-            <button key={opt} type="button" role="menuitem" className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-sm text-fg-2 hover:bg-hover hover:text-fg" onClick={() => run(opt, label)}>
+            <button key={opt} type="button" role="menuitem" className="flex min-h-11 w-full items-center rounded-lg px-2.5 py-2.5 text-left text-sm text-fg-2 hover:bg-hover hover:text-fg md:min-h-0 md:py-1.5 [@media(pointer:coarse)]:min-h-11" onClick={() => run(opt, label)}>
               {label}
             </button>
           ))}
@@ -195,13 +195,16 @@ export function ItemCard({ item, snooze = true, showScope = true, showProject = 
         onClick={toggle}
         title={checked ? 'Reabrir' : 'Marcar hecho'}
         aria-label={checked ? 'Reabrir' : 'Marcar hecho'}
-        className={cx(
-          // El área táctil (::after) es mayor que el dibujo.
-          'relative mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-[1.5px] transition-colors after:absolute after:-inset-2.5',
-          checked ? 'border-ok bg-ok text-canvas' : 'border-line-strong text-transparent hover:border-ok hover:text-ok',
-        )}
+        className="relative grid shrink-0 place-items-center max-md:-my-3 max-md:-ml-2.5 max-md:size-11 md:mt-0.5 md:size-5 [@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:-ml-2.5 [@media(pointer:coarse)]:size-11"
       >
-        {checked && item.status === 'done' ? <RotateCcw className="size-3" aria-hidden /> : <Check className="size-3" strokeWidth={3} aria-hidden />}
+        <span
+          className={cx(
+            'grid size-5 place-items-center rounded-full border-[1.5px] transition-colors',
+            checked ? 'border-ok bg-ok text-canvas' : 'border-line-strong text-transparent hover:border-ok hover:text-ok',
+          )}
+        >
+          {checked && item.status === 'done' ? <RotateCcw className="size-3" aria-hidden /> : <Check className="size-3" strokeWidth={3} aria-hidden />}
+        </span>
       </button>
       )}
       <div

@@ -43,6 +43,7 @@ import {
   type ConversationTurn,
 } from '../lib/asistente';
 import { STATUS_META, type EncargoArea, type EncargoSummary } from '../lib/encargos';
+import { createEncargoRequestGuard, type EncargoRequestGuard } from '../lib/encargoRequest';
 import { formatWhen, SCOPE_LABELS } from '../lib/format';
 import { useLive } from '../lib/live';
 import { openItem } from '../lib/router';
@@ -106,6 +107,7 @@ export function Asistente() {
   const [asking, setAsking] = useState(false);
   const [busyWrite, setBusyWrite] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
+  const [writeError, setWriteError] = useState<string | null>(null);
   const [allowGoogleAI, setAllowGoogleAI] = useState(false);
   const [pendingChoice, setPendingChoice] = useState<PendingChoice | null>(null);
   const [createdBanner, setCreatedBanner] = useState<CreatedBanner | null>(null);
@@ -113,6 +115,8 @@ export function Asistente() {
   const inputRef = useRef<HTMLInputElement>(null);
   const askToken = useRef(0);
   const firstScope = useRef(true);
+  const encargoGuardRef = useRef<EncargoRequestGuard | null>(null);
+  if (!encargoGuardRef.current) encargoGuardRef.current = createEncargoRequestGuard();
 
   useEffect(() => {
     if (data?.overview) applyOverview(data.overview);
@@ -127,6 +131,7 @@ export function Asistente() {
     askToken.current++;
     setTurns([]);
     setAskError(null);
+    setWriteError(null);
     setAsking(false);
     setAllowGoogleAI(false);
     setPendingChoice(null);
@@ -235,13 +240,17 @@ export function Asistente() {
 
   const runOpenEncargo = async (rawText: string, targetArea: EncargoArea) => {
     const goal = stripPrivateTag(rawText);
-    if (!goal || busyWrite) return;
+    if (!goal) return;
+    const requestId = encargoGuardRef.current!.begin({ area: targetArea, goal, constraints: {} });
+    if (!requestId) return;
     setBusyWrite(true);
+    setWriteError(null);
     try {
       const res = await api<{ item: EncargoSummary }>(encargosPath(targetArea), {
         method: 'POST',
-        body: { goal, constraints: {} },
+        body: { goal, constraints: {}, requestId },
       });
+      encargoGuardRef.current!.succeed();
       setPendingChoice(null);
       setInput('');
       const href = encargoHref(res.item);
@@ -255,6 +264,14 @@ export function Asistente() {
       bump();
       reload();
     } catch (err) {
+      encargoGuardRef.current!.fail();
+      const msg =
+        err instanceof ApiError && err.status === 0
+          ? 'Se cortó la conexión. Conservamos tu pedido: podés reintentar sin duplicarlo.'
+          : err instanceof Error && err.message
+            ? err.message
+            : 'No se pudo abrir el encargo';
+      setWriteError(msg);
       toastError(err);
     } finally {
       setBusyWrite(false);
@@ -343,6 +360,7 @@ export function Asistente() {
     askToken.current++;
     setTurns([]);
     setAskError(null);
+    setWriteError(null);
     setAsking(false);
     setPendingChoice(null);
     inputRef.current?.focus();
@@ -457,6 +475,7 @@ export function Asistente() {
             value={input}
             onChange={(e) => {
               setInput(e.target.value);
+              if (writeError) setWriteError(null);
               if (pendingChoice) setPendingChoice(null);
             }}
             className="w-full bg-transparent px-1 pt-0.5 pb-3 text-[16px] text-fg outline-none placeholder:text-fg-3"
@@ -522,6 +541,12 @@ export function Asistente() {
           <SiloAskButton onAsk={() => askSilo('atencion')}>¿Qué necesita atención?</SiloAskButton>
         </div>
       </section>
+
+      {writeError ? (
+        <div role="alert">
+          <ErrorBox>{writeError}</ErrorBox>
+        </div>
+      ) : null}
 
       {/* Desambiguación explícita ante ambigüedad o falta de ámbito */}
       {pendingChoice ? (

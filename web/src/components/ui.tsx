@@ -166,12 +166,18 @@ export function SelectBox({ checked, label, onToggle, className }: { checked: bo
       }}
       onKeyDown={(e) => e.stopPropagation()}
       className={cx(
-        'mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border-[1.5px] transition-colors',
-        checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong text-transparent hover:border-accent',
+        'grid shrink-0 place-items-center max-md:-my-3 max-md:-ml-2.5 max-md:size-11 md:mt-0.5 md:size-5 [@media(pointer:coarse)]:-my-3 [@media(pointer:coarse)]:-ml-2.5 [@media(pointer:coarse)]:size-11',
         className,
       )}
     >
-      <Check className="size-3" strokeWidth={3} aria-hidden />
+      <span
+        className={cx(
+          'grid size-5 place-items-center rounded-md border-[1.5px] transition-colors',
+          checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong text-transparent hover:border-accent',
+        )}
+      >
+        <Check className="size-3" strokeWidth={3} aria-hidden />
+      </span>
     </button>
   );
 }
