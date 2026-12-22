@@ -34,6 +34,7 @@ export function isSafeRealUrl(url: string): boolean {
     const parsed = new URL(url);
     return (
       parsed.protocol === 'https:' &&
+      parsed.port === '' &&
       parsed.username === '' &&
       parsed.password === '' &&
       ALLOWED_REAL_HOSTS.has(parsed.hostname)
@@ -203,10 +204,12 @@ async function fetchText(
   url: string,
   opts: { signal: AbortSignal; timeoutMs: number; userAgent: string },
 ): Promise<string> {
+  if (!isSafeRealUrl(url)) throw new Error('URL de tienda no autorizada');
   const timeoutSignal = AbortSignal.timeout(opts.timeoutMs);
   const signal = AbortSignal.any([opts.signal, timeoutSignal]);
   const res = await fetchFn(url, {
     method: 'GET',
+    redirect: 'error',
     headers: {
       'User-Agent': opts.userAgent,
       Accept: 'text/html,application/xml,text/xml;q=0.9,*/*;q=0.8',

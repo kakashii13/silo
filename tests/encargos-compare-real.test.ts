@@ -147,7 +147,8 @@ function makeFixtureFetch(overrides: Record<string, { status: number; body: stri
     ...overrides,
   };
 
-  return async (input) => {
+  return async (input, init) => {
+    expect(init?.redirect).toBe('error');
     const url = typeof input === 'string' ? input : input.toString();
     const hit = routes[url];
     if (!hit) {
@@ -192,6 +193,7 @@ describe('encargos/compare-sources (adaptador real Argentina)', () => {
     expect(isSafeRealUrl('http://maximstore.com/ar/producto/macbook-air-13-m5')).toBe(false);
     expect(isSafeRealUrl('https://tiendas-demo.example/foo')).toBe(false);
     expect(isSafeRealUrl('https://user:pass@maximstore.com/ar/producto/macbook-air-13-m5')).toBe(false);
+    expect(isSafeRealUrl('https://maximstore.com:8443/macbook')).toBe(false);
     expect(isSafeRealUrl('https://evil.example/macbook')).toBe(false);
   });
 
