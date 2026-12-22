@@ -156,8 +156,8 @@ describe('Actividad', () => {
   it('enlaza al detalle existente de encargos y tareas', async () => {
     await mount();
     const hrefs = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
-    expect(hrefs).toContain('#encargos/personal/e1');
-    expect(hrefs).toContain('#encargos/work/e2');
+    expect(hrefs).toContain('#encargos/personal/e1?desde=actividad');
+    expect(hrefs).toContain('#encargos/work/e2?desde=actividad');
     await click(host.querySelector(`[data-id="${tasks[0]!.id}"] [role="link"]`)!);
     expect(location.hash).toBe(`#item/${tasks[0]!.id}`);
   });

@@ -135,7 +135,7 @@ function Section({ group, count, encargos, tasks, showScope }: { group: Activity
 function EncargoRow({ encargo: e, showScope }: { encargo: EncargoSummary; showScope: boolean }) {
   const status = STATUS_META[e.status];
   return (
-    <a href={encargoHref(e)} className="silo-card flex items-center gap-3 rounded-2xl px-4 py-3.5">
+    <a href={encargoHref(e) + '?desde=actividad'} className="silo-card flex items-center gap-3 rounded-2xl px-4 py-3.5">
       <span className="min-w-0 flex-1">
         <span className="block leading-snug font-medium break-words text-fg">{e.title}</span>
         {e.note ? <span className="mt-0.5 line-clamp-2 text-[0.85rem] break-words text-fg-2">{e.note}</span> : null}

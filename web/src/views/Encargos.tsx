@@ -228,10 +228,11 @@ function EncargoDetail({ area, id }: { area: EncargoArea; id: string }) {
   /** Revisión que se leyó al abrir la edición; null = cerrada. */
   const [editing, setEditing] = useState<number | null>(null);
 
+  const fromActivity = new URLSearchParams(location.hash.split('?')[1]).get('desde') === 'actividad';
   const back = (
-    <a href="#encargos" className="inline-flex min-h-8 items-center gap-1.5 self-start text-sm text-fg-3 hover:text-fg">
+    <a href={fromActivity ? '#actividad' : '#encargos'} className="inline-flex min-h-8 items-center gap-1.5 self-start text-sm text-fg-3 hover:text-fg">
       <ArrowLeft className="size-4" aria-hidden />
-      Encargos
+      {fromActivity ? 'Actividad' : 'Encargos'}
     </a>
   );
   const missing = error instanceof ApiError && error.status === 404;
