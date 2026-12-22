@@ -104,6 +104,12 @@ La versión desplegada en Ellie corresponde a fc23583. Pasaron 498 pruebas con P
 - [x] Incorporar valoración positiva o negativa por respuesta y un motivo opcional. Migración 012.
 - [ ] Validar en móvil las tarjetas, correcciones y creación de tareas con confirmación.
 
+### Navegación de Silo 3
+
+- [x] Cuatro destinos: Asistente (inicio), Hoy, Actividad y Memoria. Revisar y Semanal son pestañas de Hoy; Mapa, de Memoria. Tareas, Encargos, Finanzas y Compras quedan en Accesos, y en móvil dentro de Más.
+- [x] Conservar los enlaces anteriores y los atajos 1 a 9. El 0 abre Asistente. Una ruta vacía o desconocida abre Asistente.
+- [ ] Integrar las vistas Asistente y Actividad, y validar en un teléfono antes de desplegar.
+
 ### Piloto de encargos · Demo web
 
 - [x] Motor persistente, recuperación tras caídas, cancelación, preguntas, edición y rutas de la API. Migración 012. Ver [Sistema](SISTEMA.md#encargos).

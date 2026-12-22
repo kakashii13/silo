@@ -1,5 +1,5 @@
 import { useDates } from '../components/Dates';
-// Vista Biblioteca: explorador de Notas, Docs e Ideas con filtros, nube de etiquetas, orden,
+// Vista Memoria (#biblioteca): explorador de Notas, Docs e Ideas con filtros, nube de etiquetas, orden,
 // lista/grilla y paginación real ("Cargar más").
 import { BookOpen, LayoutGrid, List, Plus, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -206,7 +206,7 @@ export function Biblioteca({ presetProjectId, presetNonce }: { presetProjectId?:
       {paged.error && !paged.items ? <ErrorBox>{paged.error.message}</ErrorBox> : null}
       {!paged.items && paged.loading ? <Loading /> : null}
       {paged.items && !paged.items.length ? (
-        <Empty icon={BookOpen} title={filtered ? 'Nada coincide con estos filtros' : 'La biblioteca está vacía'}>
+        <Empty icon={BookOpen} title={filtered ? 'Nada coincide con estos filtros' : 'Tu memoria está vacía'}>
           {filtered ? 'Probá con otros filtros o limpialos.' : 'Las notas, docs e ideas que captures aparecen acá.'}
         </Empty>
       ) : null}

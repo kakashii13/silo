@@ -1,4 +1,4 @@
-// Router por hash: #hoy, #tareas (alias #pendientes), #biblioteca, #buscar, #revisar, #mapa, #semanal,
+// Router por hash: #asistente (inicio), #hoy, #actividad, #tareas (alias #pendientes), #biblioteca, #buscar, #revisar, #mapa, #semanal,
 // #encargos, #encargos/:ambito/:id, #proyecto/:slug e #item/:id. #biblioteca acepta ?proyecto=<id|none> como filtro inicial.
 import { useEffect, useState } from 'react';
 
@@ -38,12 +38,12 @@ export function openProject(slug: string): void {
   go(projectHref(slug));
 }
 
-/** Vuelve a la vista anterior; si se entró directo a #item/:id, va a #hoy. */
+/** Vuelve a la vista anterior; si se entró directo a #item/:id, va al inicio. */
 export function goBack(): void {
   if (inAppDepth > 0 && history.length > 1) {
     inAppDepth = Math.max(0, inAppDepth - 2);
     history.back();
   } else {
-    go('#hoy');
+    go('#asistente');
   }
 }

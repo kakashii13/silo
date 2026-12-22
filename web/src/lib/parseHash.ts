@@ -1,4 +1,4 @@
-export const VIEW_KEYS = ['hoy', 'tareas', 'biblioteca', 'buscar', 'revisar', 'mapa', 'semanal', 'compras', 'finanzas', 'encargos'] as const;
+export const VIEW_KEYS = ['asistente', 'hoy', 'actividad', 'tareas', 'biblioteca', 'buscar', 'revisar', 'mapa', 'semanal', 'compras', 'finanzas', 'encargos'] as const;
 export type ViewKey = (typeof VIEW_KEYS)[number];
 export type Route =
   | { name: Exclude<ViewKey, 'biblioteca' | 'encargos'> }
@@ -40,13 +40,13 @@ export function parseHash(hash: string): Route {
     const id = safeDecode(encargo[2]!);
     if (id && ENCARGO_ID_RE.test(id)) return { name: 'encargos', open: { area: encargo[1] as 'personal' | 'work', id } };
   }
-  // Un enlace roto a un encargo cae en la lista, no en Hoy.
+  // Un enlace roto a un encargo cae en la lista, no en el inicio.
   if (path.startsWith('encargos/')) return { name: 'encargos' };
   const key = ALIASES[path] ?? path;
   if (key === 'biblioteca') {
     const pid = new URLSearchParams(query).get('proyecto');
     return pid && (pid === 'none' || UUID_RE.test(pid)) ? { name: 'biblioteca', projectId: pid } : { name: 'biblioteca' };
   }
-  return (VIEW_KEYS as readonly string[]).includes(key) ? ({ name: key } as Route) : { name: 'hoy' };
+  return (VIEW_KEYS as readonly string[]).includes(key) ? ({ name: key } as Route) : { name: 'asistente' };
 }
 
