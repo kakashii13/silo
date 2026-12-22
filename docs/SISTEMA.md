@@ -101,3 +101,17 @@ DROP TABLE encargo_events, encargo_steps, encargos;
 DELETE FROM schema_migrations WHERE version = '012_encargos.sql';
 COMMIT;
 ```
+
+### Agentes
+
+Infraestructura local, sin conectar. Ningún ejecutor de producción la usa y no hay agentes reales. No agrega cola, estados, rutas ni migraciones: `agentStep` (`src/encargos/agent.ts`) convierte un agente en un paso común de un ejecutor.
+
+- El paso elige qué comparte. El agente devuelve un resultado, una pregunta o un bloqueo, y el motor los guarda con sus estados de siempre. Un permiso faltante o un pedido `#privado` bloquea antes de ejecutar.
+- Permisos posibles: `web:read` y `files:read`. Por defecto no se concede ninguno. Son declaraciones que controla Silo antes de lanzar, no una barrera del sistema operativo.
+- Límites iniciales: 120 segundos, 32 KiB de entrada y 256 KiB de salida. El tiempo admite hasta 4 minutos, por debajo del corte del motor. No hay límite de memoria ni de CPU.
+- La respuesta se valida antes de guardarse. Los errores se reducen a una causa conocida, sin el texto original.
+- `processAgent` (`src/encargos/agent-process.ts`) lo corre en un proceso aparte, con ruta absoluta, sin shell, en una carpeta temporal y sin variables de Silo. En Windows el sistema agrega algunas básicas, como la carpeta del usuario. Cancelar, demorarse o excederse mata el proceso. En Linux también a sus descendientes del mismo grupo.
+- No es un sandbox. Un proceso real podría leer archivos y usar la red con el usuario de Silo. Necesita un contenedor propio antes de conectarse.
+- El contrato rechaza adaptadores con gasto. Admitirlos exige reservar presupuesto por llamada, porque el motor puede repetir un paso tras una caída.
+
+El agente de prueba vive en `tests/helpers` y usa los permisos de Node para impedir archivos y subprocesos. Para revertir, quitar los dos archivos: no hay datos que migrar.
