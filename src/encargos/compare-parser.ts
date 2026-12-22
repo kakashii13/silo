@@ -125,7 +125,7 @@ function extractSpecsFromText(text: string): Record<string, string> {
     specs.modelo = 'MacBook Pro';
   }
 
-  const chipMatch = norm.match(/\bm(2|3|4)(?:\s+(pro|max))?\b/);
+  const chipMatch = norm.match(/\bm(1|2|3|4|5)(?:\s+(pro|max|ultra))?\b/);
   if (chipMatch?.[1]) {
     const suffix = chipMatch[2] ? ` ${chipMatch[2][0]?.toUpperCase()}${chipMatch[2].slice(1)}` : '';
     specs.chip = `M${chipMatch[1]}${suffix}`;
