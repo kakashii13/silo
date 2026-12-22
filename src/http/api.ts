@@ -10,6 +10,8 @@ import type { ComprasAccessConfig } from '../compras/auth.js';
 import type { ComprasStore } from '../compras/types.js';
 import type { Fetcher, PriceSource } from '../compras/sources/index.js';
 import { finanzasRoutes } from './finanzas.js';
+import { encargosRoutes } from './encargos.js';
+import type { EncargoEngine } from '../encargos/engine.js';
 import type { FinanzasAccessConfig } from '../finanzas/auth.js';
 import type { FinanzasStore } from '../finanzas/types.js';
 // API REST de la Web App (montada en /api). Toda ruta salvo /auth/* exige autenticación.
@@ -61,6 +63,7 @@ export interface WebServices {
   auth: WebAuthenticator;
   store: Store;
   pool?: Pool;
+  encargos?: EncargoEngine;
   compras?: { access: ComprasAccessConfig; store?: ComprasStore; sources?: PriceSource[]; fetcher?: Fetcher };
   finanzas?: { access: FinanzasAccessConfig; store?: FinanzasStore; fetcher?: typeof fetch };
   ai: AiService;
@@ -315,6 +318,7 @@ export function createApiApp(s: WebServices): Hono<Env> {
     return c.json(await s.system(identity));
   });
   api.route('/google', googleRoutes(s.store));
+  api.route('/encargos', encargosRoutes(s.encargos));
   api.route(
     '/compras',
     comprasRoutes({

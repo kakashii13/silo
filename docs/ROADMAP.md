@@ -104,6 +104,13 @@ La versión desplegada en Ellie corresponde a fc23583. Pasaron 498 pruebas con P
 - [x] Incorporar valoración positiva o negativa por respuesta y un motivo opcional. Probado en local, sin desplegar.
 - [ ] Validar en móvil las tarjetas, correcciones y creación de tareas con confirmación.
 
+### Piloto de encargos · En desarrollo
+
+- [x] Motor persistente, recuperación tras caídas, cancelación, preguntas, edición y rutas de la API. Probado en local, sin desplegar. Ver [Sistema](SISTEMA.md#encargos).
+- [ ] Integrar el comparador con ofertas ficticias y la vista web, y probar el recorrido completo.
+- [ ] Consultar encargos desde Telegram.
+- [ ] Usar fuentes reales fechadas.
+
 ### Sprint 3 · Asistente proactivo · Propuesta
 
 - [ ] Detectar compromisos y seguirlos entre días, con opción de corregirlos o cerrarlos.

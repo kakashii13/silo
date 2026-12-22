@@ -79,3 +79,25 @@ COMMIT;
 ```
 
 Las tarifas se mantienen en src/ai/usage.ts. No se guardan preguntas, documentos ni respuestas en la tabla de consumo.
+
+## Encargos
+
+Piloto en desarrollo local, sin desplegar. Usa solo ofertas ficticias: el motor rechaza un resultado que no esté marcado como demo. La migración 012 agrega `encargos`, `encargo_steps` y `encargo_events`.
+
+- PostgreSQL es la cola y la única fuente de verdad. No se duplica el estado en pg-boss, cuyo vencimiento por trabajo no conserva pasos ni permite invalidar un intento en curso. Al crear, responder, editar o reintentar se despierta al trabajador. Además consulta cada 5 segundos.
+- Cada proceso atiende hasta dos encargos a la vez. Una reserva de 30 segundos, renovada cada 5, evita que dos trabajadores tomen el mismo. Toda escritura exige conservarla.
+- Tras una caída, otro trabajador retoma cuando vence la reserva. Los pasos hechos no se repiten. El que estaba en curso puede repetirse, por eso deben ser de solo lectura. A la tercera caída seguida sin completar un paso, el encargo falla.
+- Un paso se corta a los 5 minutos. Cancelar o editar lo interrumpe y descarta lo que llegue tarde. Desde otro proceso puede tardar hasta 5 segundos.
+- Editar o responder aumenta la revisión. Una acción con una revisión vieja, o que el estado ya no admite, recibe 409. Editar descarta pasos, respuestas y resultado.
+- Reintentar un fallo conserva los pasos hechos. Reintentar un bloqueo, o un fallo al comprobar el resultado, empieza de nuevo.
+- Cada encargo pertenece al perfil autenticado y a un ámbito. Se guardan pedido, respuestas y resultado. Los errores internos no se guardan ni se muestran.
+- La lista devuelve los 100 más recientes y el detalle, los últimos 200 eventos. No hay limpieza automática. El respaldo JSON diario no incluye encargos. El volcado de PostgreSQL sí.
+
+Para aplicar, hacer un respaldo y desplegar: la migración corre al iniciar. Para revertir, volver a la imagen anterior, que ignora estas tablas. Si además se quiere eliminarlas, ejecutar con esa imagen ya activa:
+
+```sql
+BEGIN;
+DROP TABLE encargo_events, encargo_steps, encargos;
+DELETE FROM schema_migrations WHERE version = '012_encargos.sql';
+COMMIT;
+```

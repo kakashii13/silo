@@ -15,6 +15,8 @@ import { pgBriefLease } from './db/brief-lease.js';
 import { PgStore } from './db/store.js';
 import { PgComprasStore } from './compras/store.js';
 import { PgFinanzasStore } from './finanzas/store.js';
+import { compareExecutor } from './encargos/compare.js';
+import { createEncargoEngine } from './encargos/engine.js';
 import { fetchLinkSnapshot } from './extract/links.js';
 import { extractPdfText } from './extract/pdf.js';
 import { createWebAuthenticator } from './http/auth.js';
@@ -50,6 +52,7 @@ async function main(): Promise<void> {
   const store = new PgStore(pool);
   const comprasStore = new PgComprasStore(pool);
   const finanzasStore = new PgFinanzasStore(pool);
+  const encargos = createEncargoEngine({ pool, executors: [compareExecutor], logger });
   const usage = createRecorder(pool, () => logger.warn('No se pudo registrar el consumo de IA'));
   const bot = createBot(config);
   // El envío debe vencer antes de la reserva de dos minutos, sin afectar el long polling.
@@ -172,6 +175,7 @@ async function main(): Promise<void> {
         }),
         store,
         pool,
+        encargos,
         compras: {
           access: {
             enabled: config.COMPRAS_ENABLED,
@@ -211,6 +215,7 @@ async function main(): Promise<void> {
     },
   );
   const http = startHttpServer(app, config.PORT, logger);
+  encargos.start();
 
   if (config.TELEGRAM_MODE === 'webhook') {
     const url = new URL(webhookPath, config.TELEGRAM_WEBHOOK_URL).toString();
@@ -237,6 +242,7 @@ async function main(): Promise<void> {
     try {
       if (config.TELEGRAM_MODE === 'polling') await bot.stop();
       await ingestor.drain();
+      await encargos.stop();
       await http.close();
       await queue.stop();
       await usage.flush();
