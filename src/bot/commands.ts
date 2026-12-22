@@ -19,7 +19,8 @@ Si mandás varias cosas seguidas, las junto en una sola captura.
 /revisar — capturas para confirmar
 /semanal [trabajo|personal] — revisión de la semana
 /encargos &lt;trabajo|personal&gt; — estado de tus encargos
-Para crear uno de demostración: <i>Compará precios de MacBook Air, personal</i>
+Para crear uno de demostración: <i>Compará una MacBook Air hasta 2.000 dólares</i>
+Si no decís el ámbito, te lo pregunto con botones.
 /buscar &lt;texto&gt; — búsqueda híbrida
 /preguntar &lt;pregunta&gt; — o empezá el mensaje con ¿ o ?
 Ejemplo: ¿Qué dicen mis notas y correos sobre Atlas?

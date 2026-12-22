@@ -1,5 +1,6 @@
 import type { FeedbackReason } from '../ai/feedback.js';
 import type { Item, Kind, Project, Scope } from '../domain.js';
+import type { EncargoArea } from '../encargos/types.js';
 import { formatShort, gcalDate, isQuickDateOption, QUICK_DATE_LABELS, type QuickDateOption } from '../time.js';
 
 export type Button = { text: string; callback_data: string } | { text: string; url: string };
@@ -56,6 +57,9 @@ export type FeedbackCallbackAction = {
   taskId: string;
 };
 
+/** Botones de un pedido de encargo que espera el ámbito. */
+export type DraftCallbackAction = { action: 'resolve'; area: EncargoArea; draftId: string } | { action: 'discard'; draftId: string };
+
 export const cb = {
   toggleScope: (id: string) => `s:${id}`,
   setScope: (scope: Scope, id: string) => `sc:${scope === 'work' ? 'w' : 'p'}:${id}`,
@@ -72,6 +76,8 @@ export const cb = {
   feedbackUp: (id: string) => `f:u:${id}`,
   feedbackDown: (id: string) => `f:d:${id}`,
   feedbackReason: (reason: FeedbackReason, id: string) => `f:r:${REASON_TO_CODE[reason]}:${id}`,
+  draftArea: (area: EncargoArea, id: string) => `e:${area === 'work' ? 'w' : 'p'}:${id}`,
+  draftDiscard: (id: string) => `e:x:${id}`,
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -127,6 +133,23 @@ export function parseFeedbackCallback(data: string | undefined | null): Feedback
     return reason ? { action: 'feedback', rating: 'down', reason, taskId } : null;
   }
   return null;
+}
+
+export function parseDraftCallback(data: string | undefined | null): DraftCallbackAction | null {
+  const [tag, arg, draftId = '', ...rest] = (data ?? '').split(':');
+  if (tag !== 'e' || rest.length || !UUID_RE.test(draftId)) return null;
+  if (arg === 'p' || arg === 'w') return { action: 'resolve', area: arg === 'w' ? 'work' : 'personal', draftId };
+  return arg === 'x' ? { action: 'discard', draftId } : null;
+}
+
+export function draftKeyboard(draftId: string): Keyboard {
+  return [
+    [
+      { text: SCOPE_LABELS.personal, callback_data: cb.draftArea('personal', draftId) },
+      { text: SCOPE_LABELS.work, callback_data: cb.draftArea('work', draftId) },
+    ],
+    [{ text: '✖️ Cancelar', callback_data: cb.draftDiscard(draftId) }],
+  ];
 }
 
 export function feedbackKeyboard(
