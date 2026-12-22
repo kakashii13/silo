@@ -1,4 +1,5 @@
 import { isSafeDemoUrl } from './compare-catalog.js';
+import { isSafeRealUrl } from './compare-sources.js';
 import { canonicalSpecKey, normalizeSpecValue, normalizeText, type ParsedCompareRequest } from './compare-parser.js';
 import type { CompareResult, Offer, RankedOffer } from './types.js';
 
@@ -97,12 +98,19 @@ function groupLowestComparablePrice(group: CompareGroup): number {
   return first.total ?? first.price;
 }
 
+export type EvaluateOffersOptions = {
+  demo?: boolean;
+  sourceWarnings?: readonly string[];
+};
+
 /** Filtra, agrupa por variante equivalente y moneda, y ordena de menor a mayor. */
 export function evaluateOffers(
   offers: Offer[],
   parsed: Extract<ParsedCompareRequest, { status: 'ready' }>,
   now: Date,
+  options: EvaluateOffersOptions = {},
 ): CompareResult {
+  const demo = options.demo ?? true;
   const excluded: ExcludedOffer[] = [];
   const grouped = new Map<string, CompareGroup>();
 
@@ -191,9 +199,9 @@ export function evaluateOffers(
   });
 
   const allIncluded = groups.flatMap((g) => g.offers);
-  const topWarnings: string[] = [
-    'Modo demo: ofertas ficticias y reproducibles (sin conexión a tiendas reales ni IA).',
-  ];
+  const topWarnings: string[] = demo
+    ? ['Modo demo: ofertas ficticias y reproducibles (sin conexión a tiendas reales ni IA).']
+    : [...(options.sourceWarnings ?? [])];
 
   if (allIncluded.some((o) => o.shipping === null)) {
     topWarnings.push('Hay ofertas con envío desconocido; su total figura como null y se ordenan después de los totales confirmados.');
@@ -205,17 +213,18 @@ export function evaluateOffers(
     topWarnings.push(`Hay ofertas con precios antiguos (más de ${STALE_PRICE_HOURS} horas).`);
   }
 
+  const modePrefix = demo ? 'Demo' : 'Real';
   let summary: string;
   if (groups.length === 0) {
     topWarnings.push('No quedaron ofertas compatibles con las restricciones indicadas.');
-    summary = `Demo: 0 ofertas compatibles en ${excluded.length} evaluadas.`;
+    summary = `${modePrefix}: 0 ofertas compatibles en ${excluded.length} evaluadas.`;
   } else {
-    summary = `Demo: ${allIncluded.length} ofertas compatibles en ${groups.length} grupo(s); ${excluded.length} excluida(s).`;
+    summary = `${modePrefix}: ${allIncluded.length} ofertas compatibles en ${groups.length} grupo(s); ${excluded.length} excluida(s).`;
   }
 
   return {
     kind: 'compare_prices',
-    demo: true,
+    demo,
     summary,
     groups,
     excluded,
@@ -228,8 +237,8 @@ export function verifyCompareResult(result: CompareResult): void {
   if (result.kind !== 'compare_prices') {
     throw new Error(`Tipo de resultado inválido: ${String(result.kind)}`);
   }
-  if (result.demo !== true) {
-    throw new Error('El comparador demo debe informar siempre demo: true.');
+  if (typeof result.demo !== 'boolean') {
+    throw new Error('El resultado debe declarar explícitamente demo como booleano.');
   }
 
   for (const group of result.groups) {
@@ -245,8 +254,20 @@ export function verifyCompareResult(result: CompareResult): void {
       if (offer.inStock === false) {
         throw new Error(`Oferta sin stock incluida en "${group.label}": ${offer.title}`);
       }
-      if (!isSafeDemoUrl(offer.url)) {
-        throw new Error(`URL fuera del dominio demo seguro: ${offer.url}`);
+      if (result.demo) {
+        if (!isSafeDemoUrl(offer.url)) {
+          throw new Error(`URL fuera del dominio demo seguro: ${offer.url}`);
+        }
+      } else {
+        if (isSafeDemoUrl(offer.url) || !isSafeRealUrl(offer.url)) {
+          throw new Error(`URL fuera de fuentes reales permitidas: ${offer.url}`);
+        }
+      }
+      if (!Number.isFinite(Date.parse(offer.observedAt))) {
+        throw new Error(`Fecha de observación inválida para ${offer.title}: ${offer.observedAt}`);
+      }
+      if (typeof offer.specs.modelo !== 'string' || !/macbook/i.test(offer.specs.modelo)) {
+        throw new Error(`Variante incompatible (no MacBook) para ${offer.title}`);
       }
       if (offer.shipping === null && offer.total !== null) {
         throw new Error(`Oferta con envío desconocido tiene total no nulo: ${offer.title}`);

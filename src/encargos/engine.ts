@@ -2,6 +2,7 @@
 // No duplica el estado en pg-boss: la cola es la propia tabla, así un reinicio no deja dos verdades que conciliar.
 import type { Logger } from 'pino';
 import type { Pool } from '../db/pool.js';
+import { verifyCompareResult } from './compare-ranker.js';
 import * as store from './store.js';
 import type { CompareConstraints, CompareResult, Encargo, EncargoExecutor, EncargoKind, EncargoSummary, StepContext, StepOutcome } from './types.js';
 
@@ -17,6 +18,8 @@ export type EngineOptions = {
   heartbeatMs?: number;
   pollMs?: number;
   stepTimeoutMs?: number;
+  /** Habilita resultados reales (demo: false). Por defecto false para no activar fuentes reales sin opt-in. */
+  allowReal?: boolean;
 };
 
 export interface EncargoEngine {
@@ -43,6 +46,7 @@ export function createEncargoEngine(opts: EngineOptions): EncargoEngine {
   const heartbeatMs = opts.heartbeatMs ?? 5_000;
   const pollMs = opts.pollMs ?? 5_000;
   const stepTimeoutMs = opts.stepTimeoutMs ?? 5 * 60_000;
+  const allowReal = opts.allowReal ?? false;
 
   const active = new Map<string, AbortController>();
   const sleepers = new Set<() => void>();
@@ -97,8 +101,15 @@ export function createEncargoEngine(opts: EngineOptions): EncargoEngine {
     } catch (err) {
       throw new StepError(err instanceof Error ? err.name : 'Error');
     }
-    // El piloto solo entrega ofertas ficticias y tiene que decirlo.
-    if (result?.kind !== executor.kind || result.demo !== true) throw new StepError('InvalidResult');
+    // Sin opt-in explícito, solo se admiten ofertas ficticias declaradas como demo: true.
+    if (result?.kind !== executor.kind || (result.demo !== true && !allowReal)) throw new StepError('InvalidResult');
+    if (allowReal) {
+      try {
+        verifyCompareResult(result);
+      } catch (err) {
+        throw new StepError(err instanceof Error ? err.message : 'InvalidResult');
+      }
+    }
     return result;
   }
 
