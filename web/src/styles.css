@@ -227,7 +227,7 @@
       inset 0 1px 0 var(--glass-border),
       0 -6px 24px -10px rgb(0 0 0 / 0.18);
   }
-  nav.safe-bottom[aria-label='Vistas'] a[aria-current='page']::before {
+  nav.safe-bottom[aria-label='Vistas'] :is(a[aria-current='page'], [data-active])::before {
     content: '';
     position: absolute;
     top: 4px;
@@ -542,6 +542,16 @@
     transition-duration: 0ms !important;
     animation-duration: 0ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* El Mapa ocupa el alto de la ventana: descuenta barra superior, pestañas y márgenes. */
+.silo-map > div {
+  height: calc(100dvh - 15.5rem);
+}
+@media (min-width: 768px) {
+  .silo-map > div {
+    height: calc(100dvh - 11.5rem);
   }
 }
 

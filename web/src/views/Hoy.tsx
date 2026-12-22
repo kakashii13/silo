@@ -24,12 +24,6 @@ import { itemDate, SCOPE_LABELS } from '../lib/format';
 import { projectHref } from '../lib/router';
 import type { Overview } from '../lib/types';
 
-function greetingForHour(hour: number): string {
-  if (hour >= 5 && hour < 12) return 'Buenos días';
-  if (hour >= 12 && hour < 20) return 'Buenas tardes';
-  return 'Buenas noches';
-}
-
 function Kpi({
   icon: Icon,
   value,
@@ -102,7 +96,6 @@ export function Hoy() {
   const overdue = data.dueItems.filter((i) => new Date(itemDate(i) ?? 0).getTime() < now);
   const today = data.dueItems.filter((i) => new Date(itemDate(i) ?? 0).getTime() >= now);
   const dayLabel = nowDate.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const greeting = greetingForHour(nowDate.getHours());
 
   const topProjects = scopedProjects.slice(0, 5);
   const maxProjectTotal = Math.max(1, ...topProjects.map((p) => p.counts?.totalActive ?? 0));
@@ -114,15 +107,14 @@ export function Hoy() {
       <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-[0.78rem] font-medium text-fg-3">
-            <span className="capitalize">{dayLabel}</span>
-            <span aria-hidden>·</span>
             <Badge tone={scope === 'work' ? 'work' : scope === 'personal' ? 'personal' : 'neutral'}>
               {scope === 'all' ? 'Todo' : SCOPE_LABELS[scope]}
             </Badge>
           </div>
-          <h2 className="mt-1 text-[1.65rem] leading-tight font-semibold tracking-tight text-fg sm:text-[1.85rem]">
-            {greeting}
+          <h2 className="mt-1 text-[1.65rem] leading-tight font-semibold tracking-tight text-fg first-letter:uppercase sm:text-[1.85rem]">
+            {dayLabel}
           </h2>
+          <p className="mt-1 text-[0.88rem] text-fg-2">Lo que requiere una decisión y lo que tenés agendado.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="primary" size="sm" icon={Sparkles} onClick={() => setCaptureOpen(true)} title="Captura con IA (N)">
@@ -133,6 +125,27 @@ export function Hoy() {
           </Button>
         </div>
       </section>
+
+      {/* Banner de revisión (cuando hay capturas pendientes) */}
+      {data.stats.needsReview > 0 ? (
+        <a
+          href="#revisar"
+          className="silo-glass group flex items-center gap-3 rounded-2xl border-warn/35 bg-warn/10 px-4 py-3 text-sm text-fg transition-colors hover:border-warn/55"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-warn/15 text-warn">
+            <Inbox className="size-4" aria-hidden />
+          </span>
+          <span className="min-w-0 flex-1">
+            <strong className="font-semibold">
+              {data.stats.needsReview} {data.stats.needsReview === 1 ? 'captura' : 'capturas'} para revisar
+            </strong>
+            <span className="hidden text-fg-2 sm:inline"> · Confirmá o ajustá la clasificación sugerida</span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn/15 px-3 py-1 text-[0.78rem] font-semibold text-warn">
+            Revisar <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </span>
+        </a>
+      ) : null}
 
       {/* Franja de KPIs reales */}
       <section aria-label="Resumen de métricas" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -169,27 +182,6 @@ export function Hoy() {
           href="#biblioteca"
         />
       </section>
-
-      {/* Banner de revisión (cuando hay capturas pendientes) */}
-      {data.stats.needsReview > 0 ? (
-        <a
-          href="#revisar"
-          className="silo-glass group flex items-center gap-3 rounded-2xl border-warn/35 bg-warn/10 px-4 py-3 text-sm text-fg transition-colors hover:border-warn/55"
-        >
-          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-warn/15 text-warn">
-            <Inbox className="size-4" aria-hidden />
-          </span>
-          <span className="min-w-0 flex-1">
-            <strong className="font-semibold">
-              {data.stats.needsReview} {data.stats.needsReview === 1 ? 'captura' : 'capturas'} para revisar
-            </strong>
-            <span className="hidden text-fg-2 sm:inline"> · Confirmá o ajustá la clasificación sugerida</span>
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn/15 px-3 py-1 text-[0.78rem] font-semibold text-warn">
-            Revisar <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
-          </span>
-        </a>
-      ) : null}
 
       {/* Grilla principal del tablero: Agenda (izquierda) + Panorama de proyectos y resumen (derecha) */}
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_290px]">

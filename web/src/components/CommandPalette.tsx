@@ -2,25 +2,18 @@
 import {
   Bell,
   BellOff,
-  BookOpen,
   Briefcase,
-  CalendarCheck,
-  ClipboardCheck,
   FolderClosed,
   FolderMinus,
   Home,
-  Inbox,
   LayoutGrid,
-  ListTodo,
   Loader2,
   MessageSquareText,
   Monitor,
   Moon,
-  Network,
   Plus,
   Search,
   Settings2,
-  ShoppingCart,
   Sparkles,
   Sun,
   type LucideIcon,
@@ -29,7 +22,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, qs } from '../lib/api';
 import { useApp } from '../lib/app';
 import { formatWhen, KIND_LABELS, SCOPE_LABELS, truncate } from '../lib/format';
-import { go, openItem, projectHref } from '../lib/router';
+import { accessesFor, DESTINATIONS, shortcutOf, titleOf, VIEWS } from '../lib/navigation';
+import { go, openItem, projectHref, type ViewKey } from '../lib/router';
 import type { Item, ItemsPage, Scope, ScopeFilter } from '../lib/types';
 import { requestSearch } from '../views/Buscar';
 import { useToast } from './Toast';
@@ -140,7 +134,6 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
     out.push(
       { id: 'capture', group: 'Acciones rápidas', icon: Sparkles, label: 'Capturar con IA', hint: 'N', keywords: 'nueva captura texto', run: () => setCaptureOpen(true) },
       { id: 'create', group: 'Acciones rápidas', icon: Plus, label: 'Crear nuevo ítem', hint: 'C', keywords: 'nota tarea doc idea agregar', run: () => openCreateModal() },
-      { id: 'weekly', group: 'Acciones rápidas', icon: CalendarCheck, label: 'Ir a Revisión semanal', keywords: 'semana repaso', run: () => go('#semanal') },
       { id: 'projects', group: 'Acciones rápidas', icon: Settings2, label: 'Gestionar proyectos', keywords: 'editar archivar crear', run: () => setProjectsManagerOpen(true) },
       { id: 'mute1', group: 'Acciones rápidas', icon: BellOff, label: 'Silenciar avisos 1 hora', keywords: 'silencio mute', run: () => void silence(1) },
       { id: 'mute3', group: 'Acciones rápidas', icon: BellOff, label: 'Silenciar avisos 3 horas', keywords: 'silencio mute', run: () => void silence(3) },
@@ -152,19 +145,10 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
       scopeCmd('work', 'Trabajo', Briefcase),
       scopeCmd('personal', 'Personal', Home),
     );
-    const views: Array<[string, string, LucideIcon, string]> = [
-      ['hoy', 'Hoy', Sun, '1'],
-      ['tareas', 'Tareas', ListTodo, '2'],
-      ['biblioteca', 'Biblioteca', BookOpen, '3'],
-      ['buscar', 'Buscar', Search, '4'],
-      ['revisar', 'Revisar', Inbox, '5'],
-      ['mapa', 'Mapa', Network, '6'],
-      ['semanal', 'Semanal', CalendarCheck, '7'],
-      ...(app.scope !== 'work' ? ([['compras', 'Compras', ShoppingCart, '8']] as Array<[string, string, LucideIcon, string]>) : []),
-      ['encargos', 'Encargos', ClipboardCheck, ''],
-    ];
-    for (const [key, label, icon, hint] of views) {
-      out.push({ id: `view-${key}`, group: 'Vistas', icon, label, ...(hint ? { hint } : {}), keywords: `ir a vista ${key}`, run: () => go(`#${key}`) });
+    const views: ViewKey[] = [...DESTINATIONS, ...accessesFor(app.scope), 'revisar', 'semanal', 'mapa', 'buscar'];
+    for (const key of views) {
+      const hint = shortcutOf(key);
+      out.push({ id: `view-${key}`, group: 'Vistas', icon: VIEWS[key].icon, label: titleOf(key), ...(hint ? { hint } : {}), keywords: `ir a vista ${key} ${VIEWS[key].label}`, run: () => go(`#${key}`) });
     }
     for (const p of projects) {
       if (app.scope !== 'all' && p.scope !== app.scope) continue;

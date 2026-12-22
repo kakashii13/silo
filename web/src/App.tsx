@@ -3,28 +3,19 @@ import { Google } from './components/Station';
 import {
   Bell,
   BellOff,
-  BookOpen,
   Briefcase,
-  CalendarCheck,
-  ClipboardCheck,
-  Command,
+  Ellipsis,
   FolderMinus,
   Home,
-  Inbox,
   LayoutGrid,
-  ListTodo,
   LogOut,
-  Menu,
   Monitor,
   Moon,
-  Network,
   Plus,
   Search,
   Settings2,
-  ShoppingCart,
   Sparkles,
   Sun,
-  Wallet,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -38,9 +29,12 @@ import { Button, cx, IconButton, Loading, Segmented } from './components/ui';
 import { api, ApiError, onUnauthorized } from './lib/api';
 import { AppProvider, useApp } from './lib/app';
 import { formatWhen } from './lib/format';
-import { go, projectHref, useRoute, VIEW_KEYS, type ViewKey } from './lib/router';
+import { accessesFor, DESTINATIONS, sectionOf, shortcutOf, shortcutTarget, tabsFor, titleOf, VIEWS } from './lib/navigation';
+import { go, projectHref, useRoute, type ViewKey } from './lib/router';
 import { storage } from './lib/storage';
 import type { AuthStatus, Project, ScopeFilter } from './lib/types';
+import { Actividad } from './views/Actividad';
+import { Asistente } from './views/Asistente';
 import { Biblioteca } from './views/Biblioteca';
 import { Buscar } from './views/Buscar';
 import { Hoy } from './views/Hoy';
@@ -58,33 +52,7 @@ import { Finanzas } from './views/Finanzas';
 const SystemPanel = lazy(() => import('./components/SystemPanel').then((m) => ({ default: m.SystemPanel })));
 const ItemPage = lazy(() => import('./views/ItemPage').then((m) => ({ default: m.ItemPage })));
 
-// Mismo orden que VIEW_KEYS: los atajos 1–9 siguen ese listado (Encargos queda sin número).
-const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon; personalOnly?: boolean }> = [
-  { key: 'hoy', label: 'Hoy', icon: Sun },
-  { key: 'tareas', label: 'Tareas', icon: ListTodo },
-  { key: 'biblioteca', label: 'Biblioteca', icon: BookOpen },
-  { key: 'buscar', label: 'Buscar', icon: Search },
-  { key: 'revisar', label: 'Revisar', icon: Inbox },
-  { key: 'mapa', label: 'Mapa', icon: Network },
-  { key: 'semanal', label: 'Semanal', icon: CalendarCheck },
-  { key: 'compras', label: 'Compras', icon: ShoppingCart, personalOnly: true },
-  { key: 'finanzas', label: 'Finanzas', icon: Wallet, personalOnly: true },
-  { key: 'encargos', label: 'Encargos', icon: ClipboardCheck },
-];
-const MOBILE_NAV: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'buscar', 'mapa', 'encargos'];
-const MOBILE_NAV_PERSONAL: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'compras', 'finanzas', 'encargos'];
-const TITLES: Record<ViewKey, string> = {
-  hoy: 'Hoy',
-  tareas: 'Tareas',
-  biblioteca: 'Biblioteca',
-  buscar: 'Buscar',
-  revisar: 'Revisar',
-  mapa: 'Mapa',
-  semanal: 'Revisión semanal',
-  compras: 'Compras',
-  finanzas: 'Finanzas',
-  encargos: 'Encargos',
-};
+const BOTTOM_ITEM = 'relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[0.68rem] font-medium';
 /** "⌘K" en Apple, "Ctrl K" en el resto. */
 const PALETTE_HINT = /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
 
@@ -195,9 +163,12 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
   const [drawerOpen, setDrawerOpen] = useState(false);
   const activeView: ViewKey | null = route.name === 'item' || route.name === 'proyecto' ? null : route.name;
   const activeSlug = route.name === 'proyecto' ? route.slug : null;
+  const section = activeView ? sectionOf(activeView) : null;
+  // Lo que no es un destino (accesos, proyectos, búsqueda) se alcanza desde "Más" en móvil.
+  const moreActive = section ? !(DESTINATIONS as readonly ViewKey[]).includes(section) : route.name === 'proyecto';
   const routeKey = route.name === 'proyecto' ? `proyecto/${route.slug}` : route.name === 'item' ? `item/${route.id}` : route.name === 'encargos' && route.open ? `encargos/${route.open.id}` : route.name;
   const projectTitle = activeSlug ? (projects.find((p) => p.slug === activeSlug)?.name ?? 'Proyecto') : null;
-  const title = projectTitle ?? (activeView ? TITLES[activeView] : 'Silo');
+  const title = projectTitle ?? (section ? titleOf(section) : 'Silo');
 
   // #pendientes (favoritos viejos) se normaliza a #tareas sin agregar una entrada al historial.
   useEffect(() => {
@@ -205,7 +176,7 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
   }, [route]);
 
   useEffect(() => {
-    if (route.name !== 'proyecto') document.title = activeView ? `${TITLES[activeView]} · Silo` : 'Silo';
+    if (route.name !== 'proyecto') document.title = activeView ? `${titleOf(activeView)} · Silo` : 'Silo';
   }, [activeView, route.name]);
 
   useEffect(() => {
@@ -227,7 +198,7 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
     return () => window.removeEventListener('keydown', onKey, true);
   }, [setPaletteOpen]);
 
-  // Atajos globales: 1–7 vistas, N captura (IA), C creación directa, / buscar, Esc cierra / desenfoca.
+  // Atajos globales: 0–9 vistas, N captura (IA), C creación directa, / buscar, Esc cierra / desenfoca.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -236,9 +207,9 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
       }
       if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey || captureOpen) return;
       if (document.querySelector('[data-modal-open]')) return;
-      if (/^[1-9]$/.test(e.key)) {
-        const target = VIEW_KEYS[Number(e.key) - 1];
-        if ((target === 'compras' || target === 'finanzas') && app.scope === 'work') return;
+      if (/^[0-9]$/.test(e.key)) {
+        const target = shortcutTarget(e.key, app.scope);
+        if (!target) return;
         e.preventDefault();
         go(`#${target}`);
       } else if (e.key === 'n' || e.key === 'N') {
@@ -262,7 +233,7 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
   const wide =
     route.name === 'mapa'
       ? 'max-w-[1400px]'
-      : route.name === 'hoy' || route.name === 'biblioteca' || route.name === 'proyecto' || route.name === 'semanal' || route.name === 'compras' || route.name === 'finanzas'
+      : section === 'hoy' || route.name === 'actividad' || route.name === 'biblioteca' || route.name === 'proyecto' || route.name === 'compras' || route.name === 'finanzas'
         ? 'max-w-5xl'
         : 'max-w-3xl';
 
@@ -326,11 +297,11 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
         </div>
       </dialog>
       {/* Sidebar (desktop) */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-line bg-canvas px-3 py-4 md:flex" aria-label="Navegación principal">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col overflow-y-auto border-r border-line bg-canvas px-3 py-4 md:flex" aria-label="Navegación principal">
         <SidebarContent activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} />
       </aside>
 
-      {/* Drawer (móvil): mismo contenido que el sidebar */}
+      {/* Drawer (móvil): contenido del sidebar sin los destinos de la barra inferior */}
       {drawerOpen ? <MobileDrawer onClose={() => setDrawerOpen(false)} activeView={activeView} activeSlug={activeSlug} theme={theme} cycleTheme={cycleTheme} /> : null}
 
       <div className="min-w-0">
@@ -340,14 +311,17 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
           </Suspense>
         ) : (
           <>
-            <TopBar title={title} onMenu={() => setDrawerOpen(true)} />
+            <TopBar title={title} />
             <main id="view" className={cx('mx-auto w-full px-4 pt-5 pb-28 md:px-8 md:pb-12', wide)} tabIndex={-1}>
+              {activeView ? <SectionTabs view={activeView} reviewCount={app.reviewCount} /> : null}
+              {route.name === 'asistente' ? <Asistente key={app.scope} /> : null}
+              {route.name === 'actividad' ? <Actividad key={app.scope} /> : null}
               {route.name === 'hoy' ? <Hoy key={app.scope} /> : null}
               {route.name === 'tareas' ? <Tareas /> : null}
               {route.name === 'biblioteca' ? <Biblioteca presetProjectId={route.projectId} presetNonce={route} /> : null}
               {route.name === 'buscar' ? <Buscar key={app.scope} /> : null}
               {route.name === 'revisar' ? <Revisar /> : null}
-              {route.name === 'mapa' ? <Mapa /> : null}
+              {route.name === 'mapa' ? <div className="silo-map"><Mapa /></div> : null}
               {route.name === 'proyecto' ? <Proyecto slug={route.slug} /> : null}
               {route.name === 'semanal' ? <Semanal /> : null}
               {route.name === 'compras' ? <Compras /> : null}
@@ -358,19 +332,34 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
         )}
       </div>
 
-      {/* Barra inferior (móvil): las 6 vistas principales; el resto vive en el drawer. */}
+      {/* Barra inferior (móvil): los cuatro destinos; el resto vive en "Más". */}
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-canvas/95 backdrop-blur-md md:hidden" aria-label="Vistas">
-        {NAV.filter((n) => (app.scope === 'personal' ? MOBILE_NAV_PERSONAL : MOBILE_NAV).includes(n.key)).map((n) => (
-          <a
-            key={n.key}
-            href={`#${n.key}`}
-            aria-current={activeView === n.key ? 'page' : undefined}
-            className={cx('relative flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[0.68rem] font-medium', activeView === n.key ? 'text-accent' : 'text-fg-3')}
-          >
-            <n.icon className="size-5" aria-hidden />
-            {n.label}
-          </a>
-        ))}
+        {DESTINATIONS.map((key) => {
+          const { icon: Icon, label } = VIEWS[key];
+          const review = key === 'hoy' && app.reviewCount ? app.reviewCount : 0;
+          return (
+            <a key={key} href={`#${key}`} aria-current={section === key ? 'page' : undefined} className={cx(BOTTOM_ITEM, section === key ? 'text-accent' : 'text-fg-3')}>
+              <span className="relative">
+                <Icon className="size-5" aria-hidden />
+                {review ? <span className="absolute -top-0.5 -right-1 size-2 rounded-full bg-warn ring-2 ring-canvas" aria-hidden /> : null}
+              </span>
+              {label}
+              {review ? <span className="sr-only">, {review} para revisar</span> : null}
+            </a>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          aria-haspopup="dialog"
+          aria-expanded={drawerOpen}
+          data-active={moreActive || undefined}
+          data-testid="menu-button"
+          className={cx(BOTTOM_ITEM, moreActive ? 'text-accent' : 'text-fg-3')}
+        >
+          <Ellipsis className="size-5" aria-hidden />
+          Más
+        </button>
       </nav>
 
       <CaptureModal />
@@ -378,6 +367,39 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
       {projectsManagerOpen ? <ProjectsManager onClose={() => setProjectsManagerOpen(false)} onArchived={() => undefined} /> : null}
       {paletteOpen ? <CommandPalette key={app.scope} onClose={() => setPaletteOpen(false)} setTheme={setTheme} /> : null}
     </div>
+  );
+}
+
+/** Pestañas de las vistas agrupadas en un destino (Hoy: Agenda, Revisar, Semanal; Memoria: Notas, Mapa). */
+function SectionTabs({ view, reviewCount }: { view: ViewKey; reviewCount: number | null }) {
+  const tabs = tabsFor(view);
+  if (!tabs.length) return null;
+  return (
+    <nav className="scroll-x mb-5" aria-label={`Secciones de ${titleOf(sectionOf(view))}`}>
+      {tabs.map(({ key, label }) => (
+        <a
+          key={key}
+          href={`#${key}`}
+          aria-current={view === key ? 'page' : undefined}
+          className={cx(
+            'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[0.85rem] font-medium whitespace-nowrap transition-colors',
+            view === key ? 'border-accent/40 bg-accent/10 text-accent' : 'border-line text-fg-2 hover:border-line-strong hover:text-fg',
+          )}
+        >
+          {label}
+          {key === 'revisar' && reviewCount ? <ReviewBadge count={reviewCount} /> : null}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+function ReviewBadge({ count }: { count: number }) {
+  return (
+    <span className="rounded-full bg-warn/15 px-1.5 text-[0.72rem] font-semibold text-warn tabular-nums" data-review-count>
+      {count > 99 ? '99+' : count}
+      <span className="sr-only"> para revisar</span>
+    </span>
   );
 }
 
@@ -395,6 +417,29 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
     onNavigate?.();
     fn();
   };
+  const section = activeView ? sectionOf(activeView) : null;
+  const link = (key: ViewKey) => {
+    const { icon: Icon, label } = VIEWS[key];
+    const active = section === key;
+    const shortcut = shortcutOf(key);
+    return (
+      <a
+        key={key}
+        href={`#${key}`}
+        onClick={onNavigate}
+        aria-current={active ? 'page' : undefined}
+        className={cx(
+          'group flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[0.9rem] font-medium transition-colors',
+          active ? 'bg-hover text-fg' : 'text-fg-2 hover:bg-hover/60 hover:text-fg',
+        )}
+      >
+        <Icon className={cx('size-[18px]', active ? 'text-accent' : 'text-fg-3 group-hover:text-fg-2')} aria-hidden />
+        <span className="flex-1">{label}</span>
+        {key === 'hoy' && app.reviewCount ? <ReviewBadge count={app.reviewCount} /> : null}
+        {shortcut ? <kbd className="hidden opacity-0 transition-opacity group-hover:opacity-100 md:inline" aria-hidden>{shortcut}</kbd> : null}
+      </a>
+    );
+  };
 
   return (
     <>
@@ -406,34 +451,17 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
         type="button"
         onClick={after(() => setPaletteOpen(true))}
         data-testid="sidebar-palette"
-        className="mb-3 flex h-9 items-center gap-2 rounded-lg border border-line bg-surface-2/60 px-2.5 text-left text-[0.85rem] text-fg-3 transition-colors hover:border-line-strong hover:text-fg-2"
+        className="mb-3 flex h-9 shrink-0 items-center gap-2 rounded-lg border border-line bg-surface-2/60 px-2.5 text-left text-[0.85rem] text-fg-3 transition-colors hover:border-line-strong hover:text-fg-2"
       >
         <Search className="size-4 shrink-0" aria-hidden />
         <span className="flex-1">Buscar…</span>
         <kbd>{PALETTE_HINT}</kbd>
       </button>
       <nav className="flex flex-col gap-0.5" aria-label="Vistas">
-        {NAV.filter((n) => !(n.personalOnly && scope === 'work')).map((n) => (
-          <a
-            key={n.key}
-            href={`#${n.key}`}
-            onClick={onNavigate}
-            aria-current={activeView === n.key ? 'page' : undefined}
-            className={cx(
-              'group flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[0.9rem] font-medium transition-colors',
-              activeView === n.key ? 'bg-hover text-fg' : 'text-fg-2 hover:bg-hover/60 hover:text-fg',
-            )}
-          >
-            <n.icon className={cx('size-[18px]', activeView === n.key ? 'text-accent' : 'text-fg-3 group-hover:text-fg-2')} aria-hidden />
-            <span className="flex-1">{n.label}</span>
-            {n.key === 'revisar' && app.reviewCount ? (
-              <span className="rounded-full bg-warn/15 px-1.5 text-[0.72rem] font-semibold text-warn tabular-nums" data-review-count>
-                {app.reviewCount > 99 ? '99+' : app.reviewCount}
-              </span>
-            ) : null}
-            {VIEW_KEYS.indexOf(n.key) < 9 ? <kbd className="hidden opacity-0 transition-opacity group-hover:opacity-100 md:inline">{VIEW_KEYS.indexOf(n.key) + 1}</kbd> : null}
-          </a>
-        ))}
+        {/* En el drawer móvil los destinos ya están en la barra inferior. */}
+        {onNavigate ? null : DESTINATIONS.map(link)}
+        <h2 className="px-2.5 pt-3 pb-1 text-[0.72rem] font-semibold tracking-wider text-fg-3 uppercase">Accesos</h2>
+        {accessesFor(scope).map(link)}
       </nav>
       <div className="mt-4 grid grid-cols-[1fr_auto] gap-1.5">
         <Button variant="primary" icon={Sparkles} className="min-w-0 px-3" onClick={after(() => setCaptureOpen(true))} title="Captura con IA (N)">
@@ -444,7 +472,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
         </Button>
       </div>
 
-      <div className="mt-5 flex min-h-0 flex-1 flex-col">
+      <div className="mt-5 flex min-h-40 flex-1 flex-col">
         <div className="mb-1 flex items-center px-2.5">
           <h2 className="flex-1 text-[0.72rem] font-semibold tracking-wider text-fg-3 uppercase">Proyectos</h2>
           <IconButton icon={Settings2} size="sm" label="Gestionar proyectos" onClick={after(() => setProjectsManagerOpen(true))} />
@@ -517,6 +545,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
 function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: ViewKey | null; activeSlug: string | null } & Props) {
   const panelRef = useRef<HTMLElement>(null);
   useEffect(() => {
+    const opener = document.activeElement;
     panelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -530,6 +559,7 @@ function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: V
     return () => {
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prev;
+      if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
     };
   }, [onClose]);
   return (
@@ -541,7 +571,7 @@ function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: V
         role="dialog"
         aria-modal="true"
         aria-label="Menú"
-        className="safe-bottom absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col border-r border-line bg-canvas px-3 py-4 shadow-pop outline-none"
+        className="safe-bottom absolute inset-y-0 left-0 flex w-[min(300px,85vw)] flex-col overflow-y-auto border-r border-line bg-canvas px-3 py-4 shadow-pop outline-none"
       >
         <IconButton icon={X} label="Cerrar menú (Esc)" onClick={onClose} className="absolute top-3 right-3" />
         <SidebarContent {...rest} onNavigate={onClose} />
@@ -550,15 +580,11 @@ function MobileDrawer({ onClose, ...rest }: { onClose: () => void; activeView: V
   );
 }
 
-function TopBar({ title, onMenu }: { title: string; onMenu: () => void }) {
-  const { scope, setScope, setCaptureOpen, reviewCount, setPaletteOpen } = useApp();
+function TopBar({ title }: { title: string }) {
+  const { scope, setScope, setCaptureOpen, setPaletteOpen } = useApp();
   return (
     <header className="sticky top-0 z-30 border-b border-line/70 bg-canvas/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-[1400px] items-center gap-2 px-4 md:px-8">
-        <span className="relative md:hidden">
-          <IconButton icon={Menu} label={reviewCount ? `Menú · ${reviewCount} para revisar` : 'Menú'} onClick={onMenu} className="-ml-2" data-testid="menu-button" />
-          {reviewCount ? <span className="pointer-events-none absolute top-1.5 right-1.5 size-2 rounded-full bg-warn ring-2 ring-canvas" aria-hidden /> : null}
-        </span>
         <h1 className="mr-auto min-w-0 truncate text-[1.15rem] font-semibold tracking-tight">{title}</h1>
         <Segmented<ScopeFilter>
           label="Filtro de ámbito"
@@ -571,7 +597,7 @@ function TopBar({ title, onMenu }: { title: string; onMenu: () => void }) {
             { value: 'personal', label: <><Home className="size-3.5" aria-hidden /><span className="hidden sm:inline">Personal</span></>, title: 'Personal' },
           ]}
         />
-        <IconButton icon={Command} label={`Comandos (${PALETTE_HINT})`} onClick={() => setPaletteOpen(true)} data-testid="topbar-palette" />
+        <IconButton icon={Search} label="Buscar" onClick={() => setPaletteOpen(true)} className="md:hidden" data-testid="topbar-palette" />
         <SilenceMenu />
         <IconButton icon={Plus} label="Capturar (N)" onClick={() => setCaptureOpen(true)} className="bg-fg text-canvas hover:opacity-90 md:hidden" />
       </div>
