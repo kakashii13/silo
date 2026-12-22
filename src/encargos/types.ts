@@ -123,3 +123,31 @@ export type EncargoExecutor = {
   /** Arma y comprueba el resultado final. Si lanza, el encargo falla. */
   finish(ctx: StepContext): CompareResult;
 };
+
+/**
+ * De dónde salió el pedido. El mismo perfil, canal y clave son siempre el mismo pedido: repetir la entrega devuelve
+ * lo que ya existe, sin otro encargo ni otro evento. Un pedido nuevo usa otra clave, aunque el texto sea igual.
+ * Claves: telegram = `<chat_id>:<message_id>`; web = UUID generado por el formulario.
+ */
+export type EncargoOrigin = { channel: 'telegram' | 'web'; key: string };
+
+/** Cuánto se conserva un pedido que espera que la persona elija el ámbito. */
+export const DRAFT_TTL_MS = 60 * 60_000;
+/** Pedido entendido, sin ámbito todavía. No es un encargo: no aparece en listas ni se ejecuta. */
+export type EncargoDraft = { id: string; goal: string; expiresAt: string };
+export type DraftResult =
+  | { type: 'draft'; draft: EncargoDraft }
+  /** Reentrega de un pedido que ya tiene encargo. */
+  | { type: 'encargo'; item: Encargo }
+  /** Reentrega de un pedido cancelado o vencido: no se reabre. */
+  | { type: 'closed'; reason: 'discarded' | 'expired' };
+export type ResolveDraftResult =
+  /** `created` = false si ya estaba resuelto. Se devuelve el encargo existente, aunque ahora se pida otro ámbito. */
+  | { ok: true; item: Encargo; created: boolean }
+  | { ok: false; error: 'not_found' | 'discarded' | 'expired' };
+export type DiscardDraftResult =
+  /** Repetir la cancelación también es ok. */
+  | { ok: true }
+  | { ok: false; error: 'not_found' | 'expired' }
+  /** Ya se había creado el encargo: hay que cancelarlo desde su detalle. */
+  | { ok: false; error: 'resolved'; item: Encargo };

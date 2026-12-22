@@ -4,7 +4,21 @@ import type { Logger } from 'pino';
 import type { Pool } from '../db/pool.js';
 import { verifyCompareResult } from './compare-ranker.js';
 import * as store from './store.js';
-import type { CompareConstraints, CompareResult, Encargo, EncargoExecutor, EncargoKind, EncargoSummary, StepContext, StepOutcome } from './types.js';
+import type {
+  CompareConstraints,
+  CompareResult,
+  DiscardDraftResult,
+  DraftResult,
+  Encargo,
+  EncargoArea,
+  EncargoExecutor,
+  EncargoKind,
+  EncargoOrigin,
+  EncargoSummary,
+  ResolveDraftResult,
+  StepContext,
+  StepOutcome,
+} from './types.js';
 
 export type EngineOptions = {
   pool: Pool;
@@ -25,7 +39,13 @@ export type EngineOptions = {
 export interface EncargoEngine {
   list(access: store.Access): Promise<EncargoSummary[]>;
   get(id: string, access: store.Access): Promise<Encargo | null>;
-  create(access: store.Access, input: { goal: string; constraints: CompareConstraints }): Promise<Encargo>;
+  /** Con `origin`, repetir el pedido devuelve el encargo existente. Si existe en otro ámbito, lanza OriginConflictError. */
+  create(access: store.Access, input: { goal: string; constraints: CompareConstraints; origin?: EncargoOrigin }): Promise<Encargo>;
+  /** Guarda un pedido sin ámbito. Idempotente por origen. */
+  draft(owner: string, input: { goal: string; constraints: CompareConstraints; origin: EncargoOrigin }): Promise<DraftResult>;
+  /** Crea el encargo del borrador en el ámbito elegido. Toques repetidos o simultáneos dan un único encargo. */
+  resolveDraft(owner: string, id: string, area: EncargoArea): Promise<ResolveDraftResult>;
+  discardDraft(owner: string, id: string): Promise<DiscardDraftResult>;
   mutate(id: string, access: store.Access, revision: number, action: store.EncargoAction): Promise<store.MutationResult>;
   /** Procesa como mucho un encargo hasta que termine o se pause. false = no había trabajo. */
   runOnce(): Promise<boolean>;
@@ -33,6 +53,14 @@ export interface EncargoEngine {
   /** Corta lo que está en curso y lo devuelve a la cola. */
   stop(): Promise<void>;
 }
+
+/** La clave de origen ya se usó en otro ámbito. No revela cuál ni qué contiene. */
+export class OriginConflictError extends Error {}
+
+/** Contrato publicado antes de su implementación. */
+const pending = async (): Promise<never> => {
+  throw new Error('NotImplemented');
+};
 
 /** Error propio del ejecutor. Los demás (base caída) dejan vencer la reserva y se retoman solos. */
 class StepError extends Error {}
@@ -199,6 +227,9 @@ export function createEncargoEngine(opts: EngineOptions): EncargoEngine {
       wake();
       return item;
     },
+    draft: pending,
+    resolveDraft: pending,
+    discardDraft: pending,
     async mutate(id, access, revision, action) {
       const res = await store.mutateEncargo(pool, id, access, revision, action, (kind) => executorFor(kind).steps);
       if (res.ok) {
