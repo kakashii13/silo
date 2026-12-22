@@ -108,7 +108,8 @@ La versión desplegada en Ellie corresponde a fc23583. Pasaron 498 pruebas con P
 
 - [x] Motor persistente, recuperación tras caídas, cancelación, preguntas, edición y rutas de la API. Migración 012. Ver [Sistema](SISTEMA.md#encargos).
 - [x] Comparador demo integrado en la web. Prueba de creación, aclaración de moneda y resultado con PostgreSQL.
-- [ ] Consultar encargos desde Telegram.
+- [x] Consultar encargos desde Telegram y crear la comparación demo con un pedido inequívoco. En desarrollo local, sin desplegar.
+- [ ] Responder, corregir y cancelar encargos desde Telegram.
 - [ ] Usar fuentes reales fechadas.
 
 ### Sprint 3 · Asistente proactivo · Propuesta

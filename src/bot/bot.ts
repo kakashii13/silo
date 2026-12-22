@@ -35,12 +35,15 @@ import {
   type Keyboard,
 } from './format.js';
 import type { Ingestor } from './ingest.js';
+import { encargosBot } from './encargos.js';
+import type { EncargoEngine } from '../encargos/engine.js';
 
 export interface BotServices {
   config: Config;
   store: Store;
   pool?: Pool;
   ai: AiService;
+  encargos?: EncargoEngine;
   messenger: Messenger;
   logger: Logger;
   ingestor: () => Ingestor;
@@ -118,6 +121,9 @@ export function setupBot(bot: Bot, s: BotServices): void {
     const data = await buildWeeklyReview(store, { now, timezone: config.TIMEZONE, ...(scope ? { scope } : {}) });
     await ctx.reply(formatWeeklyReviewTelegram(data, config.TIMEZONE, now), HTML);
   });
+
+  const encargos = encargosBot({ config, engine: s.encargos, logger });
+  bot.command('encargos', (ctx) => encargos.command(ctx, ctx.match));
 
   function noteScope(text: string) {
     const area = questionArea(text);
@@ -367,6 +373,9 @@ export function setupBot(bot: Bot, s: BotServices): void {
         return;
       }
     }
+
+    // Encargos: solo consultas y pedidos inequívocos. Todo lo demás sigue igual.
+    if (await encargos.handle(ctx, msg)) return;
 
     // Pregunta directa: "¿cuándo era la reunión con X?"
     if (msg.text && (isDirectQuestion(msg.text) || (process.env.GOOGLE_TELEGRAM_OWNER && intent(msg.text) && /^(?:haceme un resumen|resum[ií]|mostrame|consult[aá])\b/i.test(msg.text)))) {

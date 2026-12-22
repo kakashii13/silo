@@ -157,7 +157,7 @@ async function main(): Promise<void> {
     enqueue: (id) => queue.enqueueCapture(id),
   });
 
-  setupBot(bot, { config, store, pool, ai, messenger, logger, ingestor: () => ingestor, now });
+  setupBot(bot, { config, store, pool, ai, encargos, messenger, logger, ingestor: () => ingestor, now });
   await bot.init();
   await bot.api.setMyCommands(BOT_COMMANDS).catch((err) => logger.warn({ err }, 'No se pudieron registrar los comandos'));
 

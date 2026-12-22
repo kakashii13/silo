@@ -18,6 +18,8 @@ Si mandás varias cosas seguidas, las junto en una sola captura.
 /pendientes [trabajo|personal] — tareas abiertas
 /revisar — capturas para confirmar
 /semanal [trabajo|personal] — revisión de la semana
+/encargos &lt;trabajo|personal&gt; — estado de tus encargos
+Para crear uno de demostración: <i>Compará precios de MacBook Air, personal</i>
 /buscar &lt;texto&gt; — búsqueda híbrida
 /preguntar &lt;pregunta&gt; — o empezá el mensaje con ¿ o ?
 Ejemplo: ¿Qué dicen mis notas y correos sobre Atlas?
@@ -32,6 +34,7 @@ export const BOT_COMMANDS = [
   { command: 'pendientes', description: 'Tareas abiertas [trabajo|personal]' },
   { command: 'revisar', description: 'Capturas para confirmar' },
   { command: 'semanal', description: 'Revisión semanal [trabajo|personal]' },
+  { command: 'encargos', description: 'Estado de tus encargos <trabajo|personal>' },
   { command: 'buscar', description: 'Buscar en tu segundo cerebro' },
   { command: 'preguntar', description: 'Preguntarle a tus notas' },
   { command: 'memoria', description: 'Últimas preguntas de un ámbito' },
