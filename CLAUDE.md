@@ -19,3 +19,5 @@ Implementar la telemetría por tarea e intento del Sprint 2.6. Es la primera par
 ## Límites del relevo
 
 Ellie ya sirve producción. No asumir que el checkout local coincide con el despliegue. Este relevo no activa proveedores, instalaciones, gastos ni cambios remotos. Claude como orquestador del desarrollo y Claude como posible motor de Silo son decisiones distintas. La segunda requiere validar el acceso admitido por el proveedor.
+
+Piloto web integrado con migración 012 y catálogo ficticio. Ver [estado y límites](docs/ENCARGOS.md#piloto-web-integrado). El siguiente paso es consultar encargos desde Telegram.

@@ -362,6 +362,27 @@ describe.skipIf(!process.env.SILO_TEST_DATABASE_URL)('encargos sobre Postgres re
     expect((await read(id)).steps.map((s) => s.key)).toEqual(['search', 'compare']);
   });
 
+  it('web y API: compara, pide moneda y completa el encargo demo', async () => {
+    const { compareExecutor } = await import('../src/encargos/compare.js');
+    const { encargosPath } = await import('../web/src/lib/encargos.js');
+    const e = engine({ executors: [compareExecutor] });
+    const app = webApp(e);
+    const call = async (path: string, body?: unknown) => {
+      const res = await app.request('/api' + path, { headers: HEADERS, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
+      expect(res.ok).toBe(true);
+      return ((await res.json()) as { item: Encargo }).item;
+    };
+    const { id } = await call(encargosPath('personal'), { goal: 'MacBook', constraints: { maxPrice: 2000 } });
+    await e.runOnce();
+    const waiting = await call(encargosPath('personal', id));
+    expect(waiting.status).toBe('waiting');
+    await call(encargosPath('personal', id, 'answer'), { revision: waiting.revision, answer: 'USD' });
+    await e.runOnce();
+    const done = await call(encargosPath('personal', id));
+    expect(done.status).toBe('done');
+    expect(done.result?.demo).toBe(true);
+    expect(done.result?.groups[0]?.currency).toBe('USD');
+  });
   it('API: contrato, validación, ámbito y perfiles', async () => {
     const e = engine();
     const app = webApp(e);

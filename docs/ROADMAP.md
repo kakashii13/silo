@@ -97,17 +97,17 @@ La versión desplegada en Ellie corresponde a fc23583. Pasaron 498 pruebas con P
 
 - [x] Registrar cada tarea de IA y sus intentos con duración, causa, tokens y costo estimado. En producción desde el 21 de diciembre (4a43b38). Ver [Sistema](SISTEMA.md).
 - [x] Límite mensual de gasto con reserva previa, panel de tareas y telemetría de los comandos manuales. En producción desde el 21 de diciembre (fc23583), con el límite apagado hasta conocer las causas de fallo de Flash.
-- [x] Suspender temporalmente los modelos con fallos seguidos. Probado en local, sin desplegar.
+- [x] Suspender temporalmente los modelos con fallos seguidos. Migración 012.
 - [ ] Diagnosticar los tiempos de espera de Gemini Flash. En una prueba con dos fuentes, Flash Lite respondió tras fallar Flash y el total fue de 35,7 s.
 - [ ] Comparar Flash y Flash Lite como modelo principal con las mismas consultas. Medir latencia mediana y p95, tokens, costo, reintentos y calidad de las citas.
 - [ ] Ajustar la selección de evidencia y el presupuesto de contexto. Objetivo orientativo de 3 a 8 segundos para consultas habituales sin perder precisión.
-- [x] Incorporar valoración positiva o negativa por respuesta y un motivo opcional. Probado en local, sin desplegar.
+- [x] Incorporar valoración positiva o negativa por respuesta y un motivo opcional. Migración 012.
 - [ ] Validar en móvil las tarjetas, correcciones y creación de tareas con confirmación.
 
-### Piloto de encargos · En desarrollo
+### Piloto de encargos · Demo web
 
-- [x] Motor persistente, recuperación tras caídas, cancelación, preguntas, edición y rutas de la API. Probado en local, sin desplegar. Ver [Sistema](SISTEMA.md#encargos).
-- [ ] Integrar el comparador con ofertas ficticias y la vista web, y probar el recorrido completo.
+- [x] Motor persistente, recuperación tras caídas, cancelación, preguntas, edición y rutas de la API. Migración 012. Ver [Sistema](SISTEMA.md#encargos).
+- [x] Comparador demo integrado en la web. Prueba de creación, aclaración de moneda y resultado con PostgreSQL.
 - [ ] Consultar encargos desde Telegram.
 - [ ] Usar fuentes reales fechadas.
 

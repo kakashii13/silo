@@ -55,3 +55,9 @@ Agrupar lo dudoso en el cierre. Interrumpir ante plazo, riesgo y acción concret
 4. Extender a viajes, compromisos propios y de terceros, priorización de correo, resúmenes financieros y diagnóstico técnico. Incorporar escrituras gradualmente, empezando por borradores. Después evaluar documentos, voz, hábitos y objetivos.
 
 Durante un piloto de 14 días medir utilidad de avisos, compromisos detectados contra una lista manual, duplicados, latencia y coste. Metas tentativas de 70 % de avisos útiles, 80 % de compromisos detectados y 95 % de consultas habituales en 8 segundos. Medir encargos largos por separado. Cero acciones sin permiso o cruces de ámbitos. Revisar gasto real a los 30 días.
+
+## Piloto web integrado
+
+Abrí Encargos en la web o PWA y creá un pedido de MacBook. Elegí el ámbito y usá los campos de presupuesto y moneda para limitar el precio. Si falta la moneda del tope, el encargo espera tu respuesta. Editar reinicia la comparación y reemplaza el resultado anterior. Cancelar es definitivo.
+
+El catálogo es ficticio. No consulta tiendas, no consume IA ni realiza compras. El texto libre no interpreta todos los importes. Quedan pendientes fuentes reales, Telegram, deduplicación de creaciones tras cortes de conexión y exportación JSON. El volcado PostgreSQL incluye los encargos.

@@ -43,7 +43,7 @@ export const STATUS_META: Record<EncargoStatus, { label: string; tone: Tone; act
 
 export const canCancel = (s: EncargoStatus): boolean => STATUS_META[s].active || s === 'waiting';
 export const canRetry = (s: EncargoStatus): boolean => s === 'failed' || s === 'blocked';
-export const canEdit = (s: EncargoStatus): boolean => s !== 'done' && s !== 'cancelled';
+export const canEdit = (s: EncargoStatus): boolean => s !== 'cancelled';
 
 const ACTIVE_MS = 3_000;
 /** En espera sólo puede cambiar si se responde desde otro canal. */

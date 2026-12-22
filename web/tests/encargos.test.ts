@@ -39,7 +39,7 @@ describe('estados y refresco', () => {
     const where = (fn: (s: E.EncargoStatus) => boolean) => ENCARGO_STATUSES.filter(fn);
     expect(where(E.canCancel)).toEqual(['pending', 'running', 'waiting', 'verifying']);
     expect(where(E.canRetry)).toEqual(['blocked', 'failed']);
-    expect(where(E.canEdit)).toEqual(['pending', 'running', 'waiting', 'verifying', 'blocked', 'failed']);
+    expect(where(E.canEdit)).toEqual(['pending', 'running', 'waiting', 'verifying', 'done', 'blocked', 'failed']);
   });
 
   it('refresca mientras hay actividad y se detiene al terminar', () => {
