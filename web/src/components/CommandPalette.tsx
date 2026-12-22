@@ -5,6 +5,7 @@ import {
   BookOpen,
   Briefcase,
   CalendarCheck,
+  ClipboardCheck,
   FolderClosed,
   FolderMinus,
   Home,
@@ -160,9 +161,10 @@ export function CommandPalette({ onClose, setTheme }: { onClose: () => void; set
       ['mapa', 'Mapa', Network, '6'],
       ['semanal', 'Semanal', CalendarCheck, '7'],
       ...(app.scope !== 'work' ? ([['compras', 'Compras', ShoppingCart, '8']] as Array<[string, string, LucideIcon, string]>) : []),
+      ['encargos', 'Encargos', ClipboardCheck, ''],
     ];
     for (const [key, label, icon, hint] of views) {
-      out.push({ id: `view-${key}`, group: 'Vistas', icon, label, hint, keywords: `ir a vista ${key}`, run: () => go(`#${key}`) });
+      out.push({ id: `view-${key}`, group: 'Vistas', icon, label, ...(hint ? { hint } : {}), keywords: `ir a vista ${key}`, run: () => go(`#${key}`) });
     }
     for (const p of projects) {
       if (app.scope !== 'all' && p.scope !== app.scope) continue;
