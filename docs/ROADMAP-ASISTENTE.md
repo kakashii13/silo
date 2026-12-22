@@ -8,28 +8,32 @@ Que Silo detecte a tiempo lo que requiere atención, explique por qué importa y
 
 ## Próxima entrega propuesta
 
-**Un encargo, dos canales.** El piloto conserva el catálogo ficticio y debe indicarlo antes de mostrar precios. Partir del [estado desplegado](ROADMAP.md#estado-actual). No repetir el trabajo ya integrado en Git.
+**Precios reales en modo lectura.** Comparar una MacBook con tiendas argentinas y mostrar resultados que no se confundan con la demostración. El adaptador está en Git, sin conectar. Partir del [estado actual](ROADMAP.md#estado-actual).
 
 | Responsable sugerido | Trabajo y límites |
 |---|---|
-| Claude, orquestación | Confirmar identidad, contrato de API y propiedad de archivos. Revisar en conjunto, ejecutar pruebas y decidir qué versión se puede desplegar. |
-| Opus 5.6 A | Motor y PostgreSQL. Implementar creación idempotente por origen, identidad y mensaje. Resolver carreras y reentregas tras reinicio. Devolver el encargo existente sin repetir eventos. |
-| Opus 5.6 B | Bot. Reutilizar el motor y el perfil web autorizado. Conservar el pedido mientras se aclara el ámbito con vencimiento y cancelación. Mantener intacta la captura normal y privada. |
-| Gemini Hydrogen | Pruebas entre canales y presentación. Comprobar identidad del detalle, estados, enlaces, errores y aislamiento. Revisar objetivos táctiles de Actividad y Encargos sin sumar destinos. |
+| Claude, orquestación | Fijar el contrato y la activación separada de la demo. Verificar condiciones de uso de cada tienda y pedir autorización antes de la primera consulta real en el servidor. |
+| Opus 5.6 A | Fuentes. Límite de consultas, tiempos, cancelación y fallo parcial de una tienda. Fecha y procedencia de cada precio. |
+| Opus 5.6 B | Resultado. Variantes equivalentes, monedas separadas, envío y cuotas desconocidos visibles, precio viejo advertido. |
+| Gemini Hydrogen | Pruebas con respuestas grabadas y depuradas, presentación en ambos canales y controles táctiles restantes. |
 
 ### Prueba de aceptación
 
-1. Con una identidad sintética autorizada, enviar «Compará una MacBook Air hasta 2.000 dólares». Elegir Personal una sola vez. Debe quedar un encargo demo con tope y moneda correctos.
-2. Repetir la entrega del mismo mensaje en paralelo y tras reiniciar el worker. Debe conservarse el mismo identificador y un solo resultado. Un pedido posterior deliberado con otro identificador sigue siendo válido.
-3. Consultar /encargos personal, abrir el enlace y comprobar el mismo estado en Actividad. Trabajo y otro perfil no pueden leerlo ni modificarlo. Una revisión antigua devuelve 409. Sin identidad verificable, no listar ni crear encargos.
-4. Simular desconexión, cancelación, entrada privada y pedido no compatible. Comprobar que no se filtren datos ni haya envíos externos en las pruebas. No habilitar tiendas, cobros ni agentes reales para validar este recorrido.
+1. Con respuestas grabadas, cada oferta muestra tienda, enlace, fecha y qué dato falta. Ninguna se inventa.
+2. Si una tienda falla o cambia su formato, se entrega lo demás y se dice cuál faltó. Si fallan todas, el encargo se bloquea con motivo y no recurre al catálogo ficticio.
+3. Demostración y precios reales no se mezclan en un mismo resultado. Ambos canales indican cuál es.
+4. Con la activación apagada no sale ninguna consulta. No hay compras, sesiones iniciadas ni reservas.
+
+### Entrega anterior: un encargo, dos canales
+
+Implementada y probada en Git el 21 de diciembre. Un pedido de Telegram sin ámbito se resuelve con un botón, una reentrega no duplica y el enlace abre el mismo encargo en la web. El recorrido está en `tests/encargos-canales.test.ts`. Detalle en [Encargos](ENCARGOS.md#encargos-en-telegram).
 
 ### En paralelo y después
 
-- Revisar en Sistema → IA los intentos recientes por causa, operación y modelo. Si la muestra es insuficiente, registrarlo. Comparar mediana, p95, calidad y coste antes de cambiar el modelo o activar el tope.
-- Validar la recuperación externa, OAuth y entregas. Reducir controles táctiles pequeños y probar con teléfono real.
-- Después del recorrido entre canales, validar fuentes argentinas en lectura, separar demostración y resultados reales, verificar fechas, variantes, importes y procedencia. No inventar envíos ni cuotas.
-- Evaluar agentes en un entorno aislado con permisos, cuotas, cancelación y límites verificados. Luego abordar historial voluntario entre canales, avisos sin duplicar y borradores de acciones sujetos a aprobación.
+- Revisar en Sistema → IA los intentos por causa, operación y modelo. El 21 de diciembre había solo tres registrados, todos correctos: muestra insuficiente para cambiar de modelo o activar el tope. Comparar mediana, p95, calidad y coste cuando alcance.
+- Avisar por Telegram cuando un encargo termina o necesita respuesta, sin duplicar y respetando el silencio.
+- Validar la recuperación externa, OAuth y entregas. Probar con teléfono real.
+- Evaluar agentes en un entorno aislado con permisos, cuotas, cancelación y límites verificados. Luego abordar historial voluntario entre canales y borradores de acciones sujetos a aprobación.
 
 ## Punto de partida
 

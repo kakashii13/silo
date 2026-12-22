@@ -11,12 +11,13 @@ Corte del 21 de diciembre de 2026. Rama de trabajo `encargos-piloto`. Ver [guía
 | Interfaz 3.1 | Imagen activa de Ellie verificada contra release-819276b, saludable. Últimas dos entregas de interfaz sobre el backend de 759388d. |
 | IA | Telemetría 009, presupuesto 010 y valoraciones 011 disponibles. Tope de USD 3/mes apagado. Falta diagnosticar Flash y contrastar costes. |
 | Encargos | Migración 012 y comparación web con catálogo ficticio en producción. Sin compras ni precios en vivo. |
-| Integraciones | En Git, sin activar en producción, están el bot de Encargos, el adaptador de tiendas y el contrato de agentes de prueba. El bot general ya funciona. |
+| Encargos entre canales | En Git: un pedido por mensaje de origen, botones para elegir el ámbito en Telegram, reintento web sin duplicar y migración 013. Ver [Encargos](ENCARGOS.md#encargos-en-telegram). |
+| Integraciones | En Git, sin conectar, están el adaptador de tiendas y el contrato de agentes de prueba. |
 | Panel contextual | Respuestas locales con fuentes de la selección. El hilo del Asistente se pierde al salir. No hay autonomía general ni memoria conversacional persistente. |
 
-**Próximo objetivo propuesto:** iniciar una comparación en Telegram, seguirla en Actividad y abrir el mismo detalle en la web sin duplicar el pedido. Ver [reparto y criterios de cierre](ROADMAP-ASISTENTE.md#próxima-entrega-propuesta). La prioridad es integrar las funciones existentes antes de ampliar la autonomía.
+**Próximo objetivo propuesto:** validar precios reales en modo lectura. Ver [plan operativo](ROADMAP-ASISTENTE.md#próxima-entrega-propuesta).
 
-**Validación de referencia.** Pasaron 739 pruebas con PostgreSQL 17. La auditoría final con datos sintéticos cubrió 82 casos de vistas en cuatro anchos sin desbordes, títulos principales duplicados ni errores de consola. Hubo 37 casos con algún objetivo táctil inferior a 44 px, incluidos enlaces. Falta un teléfono físico. La [auditoría inicial](AUDITORIA-31.md) describe la situación anterior.
+**Validación de referencia.** Pasaron 831 pruebas con PostgreSQL 17, con Telegram y la red simulados. La auditoría con datos sintéticos cubrió 84 casos en cuatro anchos y ambos temas, sin desbordes, títulos principales duplicados ni errores de consola. Quedan 16 casos con algún objetivo táctil inferior a 44 px, incluidos enlaces. Falta un teléfono físico. La [auditoría inicial](AUDITORIA-31.md) describe la situación anterior.
 
 Las secciones de sprints que siguen conservan el historial. Para decidir el próximo trabajo, usar este corte y el plan operativo.
 

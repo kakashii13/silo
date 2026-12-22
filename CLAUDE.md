@@ -4,7 +4,7 @@ Relevo del 21 de diciembre de 2026. Coordinás el desarrollo, la revisión y la 
 
 ## Antes de asignar trabajo
 
-1. Revisá git status -sb, git log -5 --oneline y la rama remota. La base de este relevo es encargos-piloto, interfaz 819276b. No supongas que main o el servidor tienen el mismo código.
+1. Revisá git status -sb, git log -5 --oneline y la rama remota. La rama de trabajo es encargos-piloto. No supongas que main o el servidor tienen el mismo código.
 2. Leé el [estado y la próxima entrega](docs/ROADMAP.md#estado-actual), el [plan operativo](docs/ROADMAP-ASISTENTE.md#próxima-entrega-propuesta) y los [contratos de Encargos](docs/ENCARGOS.md). La telemetría ya está hecha.
 3. Si existe, leé CLAUDE.local.md para operaciones de esta instalación. Es privado e ignorado por Git. El repositorio es público. No publicar credenciales, datos personales, montos propios, rutas locales ni ramas de respaldo. Los prototipos locales no se versionan.
 4. Usá la [guía visual](docs/UI-31.md) y el [panel contextual](docs/CONTEXTO-31.md). Preservá Asistente, Hoy, Actividad y Memoria. Cada encargo tiene un único detalle. Evitá sumar menús, colas o historiales paralelos.
