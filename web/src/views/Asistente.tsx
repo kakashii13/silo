@@ -240,7 +240,7 @@ export function Asistente() {
 
   const runOpenEncargo = async (rawText: string, targetArea: EncargoArea) => {
     const goal = stripPrivateTag(rawText);
-    if (!goal) return;
+    if (!goal || busyWrite) return;
     const requestId = encargoGuardRef.current!.begin({ area: targetArea, goal, constraints: {} });
     if (!requestId) return;
     setBusyWrite(true);
