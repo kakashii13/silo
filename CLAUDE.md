@@ -1,23 +1,21 @@
-# Relevo para Claude · 21 de diciembre de 2026
+# Claude · Orquestación de Silo
 
-Claude coordina el desarrollo de Silo. Base revisada en 9b2c836. Antes de editar, revisar el estado de Git y leer [la visión y las decisiones](docs/ENCARGOS.md), [el plan técnico](docs/ROADMAP-ASISTENTE.md) y [el estado de los sprints](docs/ROADMAP.md). Actualizar estos documentos al cerrar cada entrega.
+Relevo del 21 de diciembre de 2026. Coordinás el desarrollo, la revisión y la integración. La incorporación de Claude como proveedor dentro de Silo sigue pendiente de validación.
 
-## Primer encargo de desarrollo
+## Antes de asignar trabajo
 
-Estado: en producción desde el 21 de diciembre, con panel y límite mensual. El límite está apagado hasta conocer las causas de fallo de Flash. Detalle en [Sistema](docs/SISTEMA.md).
+1. Revisá git status -sb, git log -5 --oneline y la rama remota. La base de este relevo es encargos-piloto, interfaz 819276b. No supongas que main o el servidor tienen el mismo código.
+2. Leé el [estado y la próxima entrega](docs/ROADMAP.md#estado-actual), el [plan operativo](docs/ROADMAP-ASISTENTE.md#próxima-entrega-propuesta) y los [contratos de Encargos](docs/ENCARGOS.md). La telemetría ya está hecha.
+3. Si existe, leé CLAUDE.local.md para operaciones de esta instalación. Es privado e ignorado por Git. El repositorio es público. No publicar credenciales, datos personales, montos propios, rutas locales ni ramas de respaldo. Los prototipos locales no se versionan.
+4. Usá la [guía visual](docs/UI-31.md) y el [panel contextual](docs/CONTEXTO-31.md). Preservá Asistente, Hoy, Actividad y Memoria. Cada encargo tiene un único detalle. Evitá sumar menús, colas o historiales paralelos.
 
-Los datos propios de la instalación y los pasos privados de despliegue están en CLAUDE.local.md, que no se sube. El repositorio es público: no escribir acá ni en docs nombres, montos, accesos ni suscripciones.
+## Cómo coordinar
 
-Implementar la telemetría por tarea e intento del Sprint 2.6. Es la primera parte de la etapa 1. El presupuesto y el panel completo vienen después.
+La preferencia de trabajo es que Claude reparta la implementación y revise el resultado. Para trabajo paralelo, usar dos Opus 5.6 y un Gemini Hydrogen, los tres en Medium, si están disponibles. Partir del mismo commit en ramas aisladas. Acordar contratos y archivos antes de empezar. Cada agente entrega un commit local, pruebas y límites. Centralizar integración, publicación y despliegue. No asignar el mismo archivo a dos agentes sin definir quién integra.
 
-1. Revisar src/ai/service.ts, src/ai/usage.ts, las demás llamadas a proveedores, migraciones y pruebas existentes. Enumerar qué rutas cubre el cambio y cuáles quedan pendientes.
-2. Crear una migración aditiva. Conservar los totales históricos sin inventar intentos. Propagar un identificador estable de tarea y distinguir cada llamada, incluidos reintentos y modelos alternativos. Evitar doble contabilización en los agregados actuales.
-3. Medir duración, resultado final, operación, proveedor, modelo, causa normalizada, tokens y coste estimado cuando se conozcan. No persistir texto de errores crudos, prompts, respuestas, credenciales ni información financiera.
-4. Probar localmente con proveedores simulados. Un fallo seguido de éxito da una tarea resuelta y dos intentos. Dos fallos dan una tarea fallida. Probar también concurrencia, consumo desconocido frente a cero y ausencia de datos sensibles.
-5. Informar archivos modificados, pruebas ejecutadas, cobertura pendiente y cómo aplicar y revertir la migración. Dejar el despliegue separado del cambio local.
+## Cierre de cada entrega
 
-## Límites del relevo
-
-Ellie ya sirve producción. No asumir que el checkout local coincide con el despliegue. Este relevo no activa proveedores, instalaciones, gastos ni cambios remotos. Claude como orquestador del desarrollo y Claude como posible motor de Silo son decisiones distintas. La segunda requiere validar el acceso admitido por el proveedor.
-
-Piloto web integrado con migración 012 y catálogo ficticio. Ver [estado y límites](docs/ENCARGOS.md#piloto-web-integrado). La [consulta y creación demo desde Telegram](docs/ENCARGOS.md#encargos-en-telegram) está en desarrollo local, sin desplegar.
+- Revisar diffs y migraciones. Probar cambios de ámbito y perfil, datos privados, permisos, errores y reintentos. Usar proveedores simulados y una base descartable propia. Verificar puerto e identidad de la base antes de escribir.
+- Ejecutar en orden pnpm typecheck, pnpm build y pnpm test con SILO_TEST_DATABASE_URL. Sin esa variable se omiten pruebas. Para cambios web correr la [auditoría](tools/ui-audit/README.md) en ambos temas. Distinguir comprobaciones simuladas de pruebas reales.
+- Informar qué quedó en Git, qué se activó, qué sigue pendiente y cómo revertir. Actualizar los dos roadmaps. Un commit publicado no prueba que se haya desplegado su backend.
+- Antes de desplegar, comparar con la imagen activa, preservar ajustes privados, guardar respaldo e imagen anterior, ensayar migraciones en una copia aislada y comprobar salud, reinicios y flujo afectado. Ver [Sistema](docs/SISTEMA.md). No ampliar permisos, gastos o escrituras externas por el solo hecho de integrar código.

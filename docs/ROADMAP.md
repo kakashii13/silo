@@ -1,6 +1,24 @@
 # 🗺️ Roadmap de Silo
 
-Estado del proyecto y plan de trabajo. Silo evoluciona hacia un asistente personal al que podés delegar [encargos](ENCARGOS.md). El [relevo para Claude](../CLAUDE.md) comienza con la telemetría del Sprint 2.6.
+Silo es un asistente personal para recordar, organizar y delegar trabajo con seguimiento verificable.
+
+## Estado actual
+
+Corte del 21 de diciembre de 2026. Rama de trabajo `encargos-piloto`. Ver [guía de orquestación](../CLAUDE.md).
+
+| Componente | Estado comprobado o último despliegue conocido |
+|---|---|
+| Interfaz 3.1 | Imagen activa de Ellie verificada contra release-819276b, saludable. Últimas dos entregas de interfaz sobre el backend de 759388d. |
+| IA | Telemetría 009, presupuesto 010 y valoraciones 011 disponibles. Tope de USD 3/mes apagado. Falta diagnosticar Flash y contrastar costes. |
+| Encargos | Migración 012 y comparación web con catálogo ficticio en producción. Sin compras ni precios en vivo. |
+| Integraciones | En Git, sin activar en producción, están el bot de Encargos, el adaptador de tiendas y el contrato de agentes de prueba. El bot general ya funciona. |
+| Panel contextual | Respuestas locales con fuentes de la selección. El hilo del Asistente se pierde al salir. No hay autonomía general ni memoria conversacional persistente. |
+
+**Próximo objetivo propuesto:** iniciar una comparación en Telegram, seguirla en Actividad y abrir el mismo detalle en la web sin duplicar el pedido. Ver [reparto y criterios de cierre](ROADMAP-ASISTENTE.md#próxima-entrega-propuesta). La prioridad es integrar las funciones existentes antes de ampliar la autonomía.
+
+**Validación de referencia.** Pasaron 739 pruebas con PostgreSQL 17. La auditoría final con datos sintéticos cubrió 82 casos de vistas en cuatro anchos sin desbordes, títulos principales duplicados ni errores de consola. Hubo 37 casos con algún objetivo táctil inferior a 44 px, incluidos enlaces. Falta un teléfono físico. La [auditoría inicial](AUDITORIA-31.md) describe la situación anterior.
+
+Las secciones de sprints que siguen conservan el historial. Para decidir el próximo trabajo, usar este corte y el plan operativo.
 
 Leyenda: `[x]` hecho · `[ ]` pendiente.
 
@@ -93,15 +111,15 @@ Leyenda: `[x]` hecho · `[ ]` pendiente.
 
 La entrega anterior de telemetría correspondía a fc23583. Pasaron 498 pruebas con PostgreSQL 17. La [auditoría de estabilidad](AUDITORIA-2026-12-17.md) documenta la base de las integraciones.
 
-### Sprint 2.6 · Rendimiento y calidad · Próximo
+### Sprint 2.6 · Rendimiento y calidad · Seguimiento
 
 - [x] Registrar cada tarea de IA y sus intentos con duración, causa, tokens y costo estimado. En producción desde el 21 de diciembre (4a43b38). Ver [Sistema](SISTEMA.md).
 - [x] Límite mensual de gasto con reserva previa, panel de tareas y telemetría de los comandos manuales. En producción desde el 21 de diciembre (fc23583), con el límite apagado hasta conocer las causas de fallo de Flash.
-- [x] Suspender temporalmente los modelos con fallos seguidos. Migración 012.
+- [x] Suspender temporalmente los modelos con fallos seguidos.
 - [ ] Diagnosticar los tiempos de espera de Gemini Flash. En una prueba con dos fuentes, Flash Lite respondió tras fallar Flash y el total fue de 35,7 s.
 - [ ] Comparar Flash y Flash Lite como modelo principal con las mismas consultas. Medir latencia mediana y p95, tokens, costo, reintentos y calidad de las citas.
 - [ ] Ajustar la selección de evidencia y el presupuesto de contexto. Objetivo orientativo de 3 a 8 segundos para consultas habituales sin perder precisión.
-- [x] Incorporar valoración positiva o negativa por respuesta y un motivo opcional. Migración 012.
+- [x] Incorporar valoración positiva o negativa por respuesta y un motivo opcional. Migración 011.
 - [ ] Validar en móvil las tarjetas, correcciones y creación de tareas con confirmación.
 
 ### Navegación de Silo 3
@@ -122,7 +140,7 @@ La entrega anterior de telemetría correspondía a fc23583. Pasaron 498 pruebas 
 
 - [x] Motor persistente, recuperación tras caídas, cancelación, preguntas, edición y rutas de la API. Migración 012. Ver [Sistema](SISTEMA.md#encargos).
 - [x] Comparador demo integrado en la web. Prueba de creación, aclaración de moneda y resultado con PostgreSQL.
-- [x] Consultar encargos desde Telegram y crear la comparación demo con un pedido inequívoco. Solo local, sin activar en producción.
+- [x] Consultar encargos desde Telegram y crear la comparación demo con un pedido inequívoco. En Git, sin activar en producción.
 - [ ] Responder, corregir y cancelar encargos desde Telegram.
 - [x] Contrato local para delegar un paso en un agente, con adaptador de prueba. Sin conectar. Ver [Sistema](SISTEMA.md#agentes).
 - [ ] Mostrar en Hoy los encargos que necesitan atención y permitir descartar los bloqueados y fallidos.

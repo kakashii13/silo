@@ -6,15 +6,40 @@
 
 Que Silo detecte a tiempo lo que requiere atención, explique por qué importa y prepare una acción verificable. Ellie es el único servidor. Ver [encargos, agentes y criterios de aceptación](ENCARGOS.md) y el [relevo para Claude](../CLAUDE.md).
 
+## Próxima entrega propuesta
+
+**Un encargo, dos canales.** El piloto conserva el catálogo ficticio y debe indicarlo antes de mostrar precios. Partir del [estado desplegado](ROADMAP.md#estado-actual). No repetir el trabajo ya integrado en Git.
+
+| Responsable sugerido | Trabajo y límites |
+|---|---|
+| Claude, orquestación | Confirmar identidad, contrato de API y propiedad de archivos. Revisar en conjunto, ejecutar pruebas y decidir qué versión se puede desplegar. |
+| Opus 5.6 A | Motor y PostgreSQL. Implementar creación idempotente por origen, identidad y mensaje. Resolver carreras y reentregas tras reinicio. Devolver el encargo existente sin repetir eventos. |
+| Opus 5.6 B | Bot. Reutilizar el motor y el perfil web autorizado. Conservar el pedido mientras se aclara el ámbito con vencimiento y cancelación. Mantener intacta la captura normal y privada. |
+| Gemini Hydrogen | Pruebas entre canales y presentación. Comprobar identidad del detalle, estados, enlaces, errores y aislamiento. Revisar objetivos táctiles de Actividad y Encargos sin sumar destinos. |
+
+### Prueba de aceptación
+
+1. Con una identidad sintética autorizada, enviar «Compará una MacBook Air hasta 2.000 dólares». Elegir Personal una sola vez. Debe quedar un encargo demo con tope y moneda correctos.
+2. Repetir la entrega del mismo mensaje en paralelo y tras reiniciar el worker. Debe conservarse el mismo identificador y un solo resultado. Un pedido posterior deliberado con otro identificador sigue siendo válido.
+3. Consultar /encargos personal, abrir el enlace y comprobar el mismo estado en Actividad. Trabajo y otro perfil no pueden leerlo ni modificarlo. Una revisión antigua devuelve 409. Sin identidad verificable, no listar ni crear encargos.
+4. Simular desconexión, cancelación, entrada privada y pedido no compatible. Comprobar que no se filtren datos ni haya envíos externos en las pruebas. No habilitar tiendas, cobros ni agentes reales para validar este recorrido.
+
+### En paralelo y después
+
+- Revisar en Sistema → IA los intentos recientes por causa, operación y modelo. Si la muestra es insuficiente, registrarlo. Comparar mediana, p95, calidad y coste antes de cambiar el modelo o activar el tope.
+- Validar la recuperación externa, OAuth y entregas. Reducir controles táctiles pequeños y probar con teléfono real.
+- Después del recorrido entre canales, validar fuentes argentinas en lectura, separar demostración y resultados reales, verificar fechas, variantes, importes y procedencia. No inventar envíos ni cuotas.
+- Evaluar agentes en un entorno aislado con permisos, cuotas, cancelación y límites verificados. Luego abordar historial voluntario entre canales, avisos sin duplicar y borradores de acciones sujetos a aprobación.
+
 ## Punto de partida
 
 - El servidor ejecuta Silo, PostgreSQL y la cola de trabajos. En equipos modestos conviene mantener allí la coordinación y usar modelos remotos. Posponer la inferencia local.
 - Compras y Finanzas ya están en producción. El asistente financiero y la consulta general tienen recorridos separados. Ver el [diseño de integración](asistente-integrado.md).
-- Gemini directo ya tiene modelos alternativos y métricas diarias. Las primeras mediciones mostraron una proporción alta de intentos fallidos en el modelo principal. Una tarea puede provocar varios intentos. No se conoce la tasa de fallos por tarea ni la causa de cada error.
+- Gemini directo ya tiene modelos alternativos y métricas diarias. Las primeras mediciones mostraron una proporción alta de intentos fallidos en el modelo principal. Una tarea puede provocar varios intentos. La telemetría ya permite medir causas y tasas por tarea. Falta analizar una muestra representativa.
 - La facturación de Gemini API debe estar en prepago, sin recarga automática, con créditos promocionales verificados en el mismo proyecto que usa la clave. No sumar créditos de otras cuentas al saldo operativo.
 - Se ensayó la restauración aislada de datos. Sigue pendiente verificar la recuperación desde la copia externa y la custodia separada de la clave antes de ampliar escrituras autónomas.
 
-## Orden de implementación
+## Etapas de referencia y criterios técnicos
 
 ### 1. Medir y limitar el consumo
 
