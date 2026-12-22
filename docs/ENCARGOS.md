@@ -60,18 +60,21 @@ Durante un piloto de 14 días medir utilidad de avisos, compromisos detectados c
 
 Abrí Encargos en la web o PWA y creá un pedido de MacBook. Elegí el ámbito y usá los campos de presupuesto y moneda para limitar el precio. Si falta la moneda del tope, el encargo espera tu respuesta. Editar reinicia la comparación y reemplaza el resultado anterior. Cancelar es definitivo.
 
-El catálogo es ficticio. No consulta tiendas, no consume IA ni realiza compras. El texto libre no interpreta todos los importes. Quedan pendientes fuentes reales, deduplicación de creaciones tras cortes de conexión y exportación JSON. El volcado PostgreSQL incluye los encargos.
+El catálogo es ficticio. No consulta tiendas, no consume IA ni realiza compras. El texto libre no interpreta todos los importes. Quedan pendientes fuentes reales y exportación JSON. El volcado PostgreSQL incluye los encargos.
 
 ## Encargos en Telegram
 
 Implementado en Git, sin desplegar. Ver el [plan de integración](ROADMAP-ASISTENTE.md#próxima-entrega-propuesta).
 
 - `/encargos personal` o `/encargos trabajo` muestra los cinco con cambios más recientes, su estado y el enlace al detalle. También sirve «¿Cómo van mis encargos personales?». Sin ámbito, el bot lo pide.
-- «Compará precios de MacBook Air M4 con 16 GB, personal» crea la comparación demo. También «Buscame una MacBook y compará precios para el trabajo». Se puede agregar un tope, por ejemplo «hasta 2000 dólares». Si falta el ámbito, el bot lo pide y no crea ni guarda nada.
+- «Compará una MacBook Air hasta 2.000 dólares» o «Compará precios de MacBook Air M4 con 16 GB, personal» crean la comparación demo. También «Buscame una MacBook y compará precios para el trabajo».
+- Si falta el ámbito, el bot guarda el pedido por una hora y muestra los botones Personal, Trabajo y Cancelar. Al elegir, ese mismo mensaje pasa a mostrar el encargo y su enlace. Otro toque muestra el encargo existente.
+- Una reentrega del mismo mensaje no duplica. Un mensaje nuevo con el mismo texto sí crea otro encargo.
+- «Compará la MacBook» y «mi MacBook» se capturan, porque pueden referirse a una propia.
 - El mensaje tiene que empezar con la orden y contener solo datos que el comparador entiende. Todo lo demás se captura como siempre: infinitivos, fechas, otras marcas, reenvíos, respuestas, enlaces, adjuntos, `#privado` y prefijos de tipo.
 - Exige que GOOGLE_TELEGRAM_OWNER coincida con un perfil que hoy pueda entrar a la web: el de la clave compartida, o un correo de CF_ACCESS_ALLOWED_EMAILS con Cloudflare. Si no coincide, `/encargos` responde que no está disponible y los pedidos se capturan. Con Cloudflare y la lista vacía no se puede comprobar, así que queda desactivado.
 - El enlace usa el origen de GOOGLE_REDIRECT_URI. Sin una dirección HTTPS, el bot remite a la web.
-- Responder, corregir, reintentar y cancelar se hacen en la web. El bot no avisa cuando un encargo termina. Si Telegram entrega dos veces el mismo mensaje, puede crear dos encargos.
+- Responder, corregir, reintentar y cancelar se hacen en la web. El bot no avisa cuando un encargo termina.
 
 ## Agentes dentro de los encargos
 

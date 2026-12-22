@@ -82,7 +82,7 @@ Las tarifas se mantienen en src/ai/usage.ts. No se guardan preguntas, documentos
 
 ## Encargos
 
-Piloto en desarrollo local, sin desplegar. Usa solo ofertas ficticias: el motor rechaza un resultado que no esté marcado como demo. La migración 012 agrega `encargos`, `encargo_steps` y `encargo_events`.
+Piloto con ofertas ficticias: el motor rechaza un resultado que no esté marcado como demo. La migración 012 agrega `encargos`, `encargo_steps` y `encargo_events`. La 013 agrega el origen del pedido y `encargo_drafts`.
 
 - PostgreSQL es la cola y la única fuente de verdad. No se duplica el estado en pg-boss, cuyo vencimiento por trabajo no conserva pasos ni permite invalidar un intento en curso. Al crear, responder, editar o reintentar se despierta al trabajador. Además consulta cada 5 segundos.
 - Cada proceso atiende hasta dos encargos a la vez. Una reserva de 30 segundos, renovada cada 5, evita que dos trabajadores tomen el mismo. Toda escritura exige conservarla.
@@ -91,9 +91,21 @@ Piloto en desarrollo local, sin desplegar. Usa solo ofertas ficticias: el motor 
 - Editar o responder aumenta la revisión. Una acción con una revisión vieja, o que el estado ya no admite, recibe 409. Editar descarta pasos, respuestas y resultado.
 - Reintentar un fallo conserva los pasos hechos. Reintentar un bloqueo, o un fallo al comprobar el resultado, empieza de nuevo.
 - Cada encargo pertenece al perfil autenticado y a un ámbito. Se guardan pedido, respuestas y resultado. Los errores internos no se guardan ni se muestran.
+- Cada pedido lleva su origen: chat y mensaje en Telegram, o el `requestId` del formulario web. Una restricción única por perfil, canal y clave hace que una reentrega devuelva el encargo existente, sin otro evento. Si la clave ya se usó en otro ámbito, la API responde 409.
+- Un pedido de Telegram sin ámbito espera una hora en `encargo_drafts`. No es un encargo ni se ejecuta. Al resolverse, cancelarse o vencer se borra su texto y queda solo la clave. El trabajador limpia los vencidos una vez por minuto, de a 100. Si está ocupado o detenido, el texto puede durar más de una hora.
 - La lista devuelve los 100 más recientes y el detalle, los últimos 200 eventos. No hay limpieza automática. El respaldo JSON diario no incluye encargos. El volcado de PostgreSQL sí.
 
-Para aplicar, hacer un respaldo y desplegar: la migración corre al iniciar. Para revertir, volver a la imagen anterior, que ignora estas tablas. Si además se quiere eliminarlas, ejecutar con esa imagen ya activa:
+Para aplicar, hacer un respaldo y desplegar: la migración corre al iniciar. Para revertir, volver a la imagen anterior, que ignora estas tablas. Si además se quiere eliminarlas, ejecutar con esa imagen ya activa. Primero la 013, que alcanza sola para volver al esquema anterior y pierde los borradores abiertos:
+
+```sql
+BEGIN;
+DROP TABLE encargo_drafts;
+ALTER TABLE encargos DROP COLUMN origin_channel, DROP COLUMN origin_key;
+DELETE FROM schema_migrations WHERE version = '013_encargo_origin.sql';
+COMMIT;
+```
+
+Después, solo si se quieren borrar todos los encargos, la 012:
 
 ```sql
 BEGIN;
