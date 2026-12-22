@@ -672,14 +672,28 @@
       padding: 16px;
     }
   }
-  @media (max-width: 767px) {
-    .silo-btn {
-      height: 44px;
-    }
+  @media (max-width: 767px), (pointer: coarse) {
+    .silo-btn,
     .silo-btn-sm,
     .silo-chip {
       height: 44px;
+      min-width: 44px;
     }
+    .silo-segment,
+    .silo-segment-sm {
+      height: 44px;
+      min-width: 44px;
+    }
+    .silo-icon-btn,
+    .silo-icon-btn-sm {
+      width: 44px;
+      height: 44px;
+    }
+    .input {
+      min-height: 44px;
+    }
+  }
+  @media (max-width: 767px) {
     .silo-row {
       padding-inline: 0;
       gap: 9px;
@@ -687,7 +701,6 @@
     .silo-row[data-selected] {
       padding-inline: 6px;
     }
-    .silo-icon-btn { width: 44px; height: 44px; }
   }
 }
 

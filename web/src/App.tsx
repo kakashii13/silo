@@ -364,7 +364,7 @@ function SectionTabs({ view, reviewCount }: { view: ViewKey; reviewCount: number
           href={`#${key}`}
           aria-current={view === key ? 'page' : undefined}
           className={cx(
-            'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[0.85rem] font-medium whitespace-nowrap transition-colors',
+            'inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border px-3.5 text-[0.85rem] font-medium whitespace-nowrap transition-colors md:h-9 md:min-w-0 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11',
             view === key ? 'border-accent/40 bg-accent/10 text-accent' : 'border-line text-fg-2 hover:border-line-strong hover:text-fg',
           )}
         >

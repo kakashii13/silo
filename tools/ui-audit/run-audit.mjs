@@ -308,6 +308,7 @@ async function main() {
           { hash: '#proyecto/infra-demo', clickText: 'Notas y Docs', id: 'proyecto:notas' },
           { hash: '#proyecto/infra-demo', clickText: 'Todos', id: 'proyecto:todos' },
           { hash: `#item/${IDS.itemNote}`, clickText: 'Editar', id: 'item:edit' },
+          { hash: '#encargos', clickText: 'Nuevo encargo', id: 'encargos:nuevo' },
         ];
         for (const sc of subChecks) {
           errors.length = 0;

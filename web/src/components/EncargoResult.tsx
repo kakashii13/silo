@@ -48,7 +48,7 @@ function OfferRow({ offer: o, demo }: { offer: RankedOffer; demo: boolean }) {
       <div className="flex flex-wrap items-center justify-between gap-2 text-[0.78rem] text-fg-3">
         <span>Precio visto {formatWhen(o.observedAt)}</span>
         {href ? (
-          <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-8 items-center gap-1.5 font-medium text-accent hover:underline">
+          <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent hover:underline md:min-h-8 [@media(pointer:coarse)]:min-h-11">
             {demo ? 'Enlace de demostración' : 'Ver oferta'}
             <ExternalLink className="size-3.5" aria-hidden />
           </a>
@@ -91,7 +91,7 @@ export function EncargoResult({ result }: { result: CompareResult }) {
       {!result.groups.length ? <p className="text-sm text-fg-3">Ninguna oferta cumplió lo pedido.</p> : null}
       {result.excluded.length ? (
         <details className="rounded-xl border border-line px-4 py-3 text-sm">
-          <summary className="cursor-pointer font-medium text-fg-2">Descartadas ({result.excluded.length})</summary>
+          <summary className="-mx-4 -my-3 flex min-h-11 cursor-pointer items-center px-4 py-3 font-medium text-fg-2 md:min-h-0 [@media(pointer:coarse)]:min-h-11">Descartadas ({result.excluded.length})</summary>
           <ul className="mt-2 flex flex-col gap-2">
             {result.excluded.map((e, i) => (
               <li key={i} className="break-words">
