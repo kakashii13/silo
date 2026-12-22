@@ -8,10 +8,10 @@ Corte del 21 de diciembre de 2026. Rama de trabajo `encargos-piloto`. Ver [guía
 
 | Componente | Estado comprobado o último despliegue conocido |
 |---|---|
-| Interfaz 3.1 | Imagen activa de Ellie verificada contra release-819276b, saludable. Últimas dos entregas de interfaz sobre el backend de 759388d. |
+| Versión activa | Interfaz y servidor de 331988b desde el 21 de diciembre, saludable. Conserva los valores privados de Finanzas de la instalación. |
 | IA | Telemetría 009, presupuesto 010 y valoraciones 011 disponibles. Tope de USD 3/mes apagado. Falta diagnosticar Flash y contrastar costes. |
-| Encargos | Migración 012 y comparación web con catálogo ficticio en producción. Sin compras ni precios en vivo. |
-| Encargos entre canales | En Git: un pedido por mensaje de origen, botones para elegir el ámbito en Telegram, reintento web sin duplicar y migración 013. Ver [Encargos](ENCARGOS.md#encargos-en-telegram). |
+| Encargos | Comparación con catálogo ficticio en web y Telegram, en producción con las migraciones 012 y 013. Sin compras ni precios en vivo. |
+| Encargos entre canales | En producción: un pedido por mensaje de origen, botones para elegir el ámbito en Telegram, y reintento web sin duplicar. Falta probarlo con un mensaje real. Ver [Encargos](ENCARGOS.md#encargos-en-telegram). |
 | Integraciones | En Git, sin conectar, están el adaptador de tiendas y el contrato de agentes de prueba. |
 | Panel contextual | Respuestas locales con fuentes de la selección. El hilo del Asistente se pierde al salir. No hay autonomía general ni memoria conversacional persistente. |
 

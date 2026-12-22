@@ -26,7 +26,7 @@ Que Silo detecte a tiempo lo que requiere atención, explique por qué importa y
 
 ### Entrega anterior: un encargo, dos canales
 
-Implementada y probada en Git el 21 de diciembre. Un pedido de Telegram sin ámbito se resuelve con un botón, una reentrega no duplica y el enlace abre el mismo encargo en la web. El recorrido está en `tests/encargos-canales.test.ts`. Detalle en [Encargos](ENCARGOS.md#encargos-en-telegram).
+Implementada y desplegada el 21 de diciembre. Falta la prueba con un mensaje real de Telegram. Un pedido de Telegram sin ámbito se resuelve con un botón, una reentrega no duplica y el enlace abre el mismo encargo en la web. El recorrido está en `tests/encargos-canales.test.ts`. Detalle en [Encargos](ENCARGOS.md#encargos-en-telegram).
 
 ### En paralelo y después
 

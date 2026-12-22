@@ -64,7 +64,7 @@ El catálogo es ficticio. No consulta tiendas, no consume IA ni realiza compras.
 
 ## Encargos en Telegram
 
-Implementado en Git, sin desplegar. Ver el [plan de integración](ROADMAP-ASISTENTE.md#próxima-entrega-propuesta).
+En producción desde el 21 de diciembre de 2026, con ofertas ficticias.
 
 - `/encargos personal` o `/encargos trabajo` muestra los cinco con cambios más recientes, su estado y el enlace al detalle. También sirve «¿Cómo van mis encargos personales?». Sin ámbito, el bot lo pide.
 - «Compará una MacBook Air hasta 2.000 dólares» o «Compará precios de MacBook Air M4 con 16 GB, personal» crean la comparación demo. También «Buscame una MacBook y compará precios para el trabajo».
