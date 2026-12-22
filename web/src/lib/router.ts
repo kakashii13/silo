@@ -1,5 +1,5 @@
 // Router por hash: #hoy, #tareas (alias #pendientes), #biblioteca, #buscar, #revisar, #mapa, #semanal,
-// #proyecto/:slug e #item/:id. #biblioteca acepta ?proyecto=<id|none> como filtro inicial.
+// #encargos, #encargos/:ambito/:id, #proyecto/:slug e #item/:id. #biblioteca acepta ?proyecto=<id|none> como filtro inicial.
 import { useEffect, useState } from 'react';
 
 import { parseHash, type Route } from './parseHash.js';

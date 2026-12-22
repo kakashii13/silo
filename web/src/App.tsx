@@ -6,6 +6,7 @@ import {
   BookOpen,
   Briefcase,
   CalendarCheck,
+  ClipboardCheck,
   Command,
   FolderMinus,
   Home,
@@ -50,13 +51,14 @@ import { Proyecto } from './views/Proyecto';
 import { Revisar } from './views/Revisar';
 import { Semanal } from './views/Semanal';
 import { Compras } from './views/Compras';
+import { Encargos } from './views/Encargos';
 import { Finanzas } from './views/Finanzas';
 
 // La página de ítem (Markdown/GFM) se carga aparte para mantener liviano el bundle inicial.
 const SystemPanel = lazy(() => import('./components/SystemPanel').then((m) => ({ default: m.SystemPanel })));
 const ItemPage = lazy(() => import('./views/ItemPage').then((m) => ({ default: m.ItemPage })));
 
-// Mismo orden que VIEW_KEYS: los atajos 1–8 siguen este listado.
+// Mismo orden que VIEW_KEYS: los atajos 1–9 siguen ese listado (Encargos queda sin número).
 const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon; personalOnly?: boolean }> = [
   { key: 'hoy', label: 'Hoy', icon: Sun },
   { key: 'tareas', label: 'Tareas', icon: ListTodo },
@@ -67,9 +69,10 @@ const NAV: Array<{ key: ViewKey; label: string; icon: LucideIcon; personalOnly?:
   { key: 'semanal', label: 'Semanal', icon: CalendarCheck },
   { key: 'compras', label: 'Compras', icon: ShoppingCart, personalOnly: true },
   { key: 'finanzas', label: 'Finanzas', icon: Wallet, personalOnly: true },
+  { key: 'encargos', label: 'Encargos', icon: ClipboardCheck },
 ];
-const MOBILE_NAV: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'buscar', 'mapa'];
-const MOBILE_NAV_PERSONAL: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'compras', 'finanzas'];
+const MOBILE_NAV: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'buscar', 'mapa', 'encargos'];
+const MOBILE_NAV_PERSONAL: ViewKey[] = ['hoy', 'tareas', 'biblioteca', 'compras', 'finanzas', 'encargos'];
 const TITLES: Record<ViewKey, string> = {
   hoy: 'Hoy',
   tareas: 'Tareas',
@@ -80,6 +83,7 @@ const TITLES: Record<ViewKey, string> = {
   semanal: 'Revisión semanal',
   compras: 'Compras',
   finanzas: 'Finanzas',
+  encargos: 'Encargos',
 };
 /** "⌘K" en Apple, "Ctrl K" en el resto. */
 const PALETTE_HINT = /Mac|iPhone|iPad/i.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
@@ -191,7 +195,7 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
   const [drawerOpen, setDrawerOpen] = useState(false);
   const activeView: ViewKey | null = route.name === 'item' || route.name === 'proyecto' ? null : route.name;
   const activeSlug = route.name === 'proyecto' ? route.slug : null;
-  const routeKey = route.name === 'proyecto' ? `proyecto/${route.slug}` : route.name === 'item' ? `item/${route.id}` : route.name;
+  const routeKey = route.name === 'proyecto' ? `proyecto/${route.slug}` : route.name === 'item' ? `item/${route.id}` : route.name === 'encargos' && route.open ? `encargos/${route.open.id}` : route.name;
   const projectTitle = activeSlug ? (projects.find((p) => p.slug === activeSlug)?.name ?? 'Proyecto') : null;
   const title = projectTitle ?? (activeView ? TITLES[activeView] : 'Silo');
 
@@ -348,12 +352,13 @@ function Shell({ theme, cycleTheme, setTheme }: Props & { setTheme: (t: Theme) =
               {route.name === 'semanal' ? <Semanal /> : null}
               {route.name === 'compras' ? <Compras /> : null}
               {route.name === 'finanzas' ? <Finanzas /> : null}
+              {route.name === 'encargos' ? <Encargos open={route.open} /> : null}
             </main>
           </>
         )}
       </div>
 
-      {/* Barra inferior (móvil): las 5 vistas principales; el resto vive en el drawer. */}
+      {/* Barra inferior (móvil): las 6 vistas principales; el resto vive en el drawer. */}
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-canvas/95 backdrop-blur-md md:hidden" aria-label="Vistas">
         {NAV.filter((n) => (app.scope === 'personal' ? MOBILE_NAV_PERSONAL : MOBILE_NAV).includes(n.key)).map((n) => (
           <a
@@ -408,7 +413,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
         <kbd>{PALETTE_HINT}</kbd>
       </button>
       <nav className="flex flex-col gap-0.5" aria-label="Vistas">
-        {NAV.filter((n) => !(n.personalOnly && scope === 'work')).map((n, i) => (
+        {NAV.filter((n) => !(n.personalOnly && scope === 'work')).map((n) => (
           <a
             key={n.key}
             href={`#${n.key}`}
@@ -426,7 +431,7 @@ function SidebarContent({ activeView, activeSlug, theme, cycleTheme, onNavigate 
                 {app.reviewCount > 99 ? '99+' : app.reviewCount}
               </span>
             ) : null}
-            <kbd className="hidden opacity-0 transition-opacity group-hover:opacity-100 md:inline">{i + 1}</kbd>
+            {VIEW_KEYS.indexOf(n.key) < 9 ? <kbd className="hidden opacity-0 transition-opacity group-hover:opacity-100 md:inline">{VIEW_KEYS.indexOf(n.key) + 1}</kbd> : null}
           </a>
         ))}
       </nav>

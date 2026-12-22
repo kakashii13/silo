@@ -1,12 +1,15 @@
-export const VIEW_KEYS = ['hoy', 'tareas', 'biblioteca', 'buscar', 'revisar', 'mapa', 'semanal', 'compras', 'finanzas'] as const;
+export const VIEW_KEYS = ['hoy', 'tareas', 'biblioteca', 'buscar', 'revisar', 'mapa', 'semanal', 'compras', 'finanzas', 'encargos'] as const;
 export type ViewKey = (typeof VIEW_KEYS)[number];
 export type Route =
-  | { name: Exclude<ViewKey, 'biblioteca'> }
+  | { name: Exclude<ViewKey, 'biblioteca' | 'encargos'> }
+  /** `open`: detalle de un encargo. El ámbito viaja en el enlace porque la API lo exige. */
+  | { name: 'encargos'; open?: { area: 'personal' | 'work'; id: string } }
   | { name: 'biblioteca'; projectId?: string }
   | { name: 'proyecto'; slug: string }
   | { name: 'item'; id: string };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ENCARGO_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 /** Rutas viejas que siguen funcionando (favoritos, links compartidos). */
 const ALIASES: Record<string, ViewKey> = { pendientes: 'tareas' };
@@ -32,6 +35,13 @@ export function parseHash(hash: string): Route {
     const slug = safeDecode(project[1]!)?.toLowerCase();
     if (slug && SLUG_RE.test(slug)) return { name: 'proyecto', slug };
   }
+  const encargo = /^encargos\/(personal|work)\/([^/?#]+)$/.exec(path);
+  if (encargo) {
+    const id = safeDecode(encargo[2]!);
+    if (id && ENCARGO_ID_RE.test(id)) return { name: 'encargos', open: { area: encargo[1] as 'personal' | 'work', id } };
+  }
+  // Un enlace roto a un encargo cae en la lista, no en Hoy.
+  if (path.startsWith('encargos/')) return { name: 'encargos' };
   const key = ALIASES[path] ?? path;
   if (key === 'biblioteca') {
     const pid = new URLSearchParams(query).get('proyecto');
