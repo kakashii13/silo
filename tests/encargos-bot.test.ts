@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Bot, type BotConfig, type Context } from 'grammy';
 import pg from 'pg';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupBot } from '../src/bot/bot.js';
 import { BOT_COMMANDS, HELP_TEXT } from '../src/bot/commands.js';
@@ -95,6 +95,11 @@ describe('pedido natural de comparación', () => {
     ['Compará precios de MacBook hasta $ 1500, personal', 'personal', { maxPrice: 1500 }],
     ['Compará precios de MacBook en dólares, personal', 'personal', { currency: 'USD' }],
     ['Buscame una MacBook y compará precios', null, {}],
+    ['Compará una MacBook Air hasta 2.000 dólares', null, { maxPrice: 2000, currency: 'USD' }],
+    ['compará MacBook Air M4 con 16 GB, personal', 'personal', {}],
+    ['comparame una MacBook Pro para el trabajo', 'work', {}],
+    ['Compárame una MacBook hasta USD 1.500, por favor', null, { maxPrice: 1500, currency: 'USD' }],
+    ['p: compará una MacBook', 'personal', {}],
     ['w: compará precios de MacBook para uso personal', null, {}],
   ])('reconoce «%s»', (text, area, constraints) => {
     expect(parseCompareMessage(text)).toMatchObject({ area, constraints });
@@ -121,6 +126,22 @@ describe('pedido natural de comparación', () => {
     'Compará precios de MacBook, personal\ny comprar pan',
     't: compará precios de MacBook, personal',
     'Compará precios de MacBook, personal #privado',
+    'Comparar una MacBook Air hasta 2.000 dólares',
+    'Hay que comparar una MacBook Air',
+    'Compará una MacBook Air mañana',
+    'Compará una MacBook Air el lunes a las 10',
+    'Compará una Dell hasta 2.000 dólares',
+    'Compará una notebook hasta 2.000 dólares',
+    'Compará una MacBook Air con una Dell XPS',
+    'Compará una MacBook Air con una MacBook Pro',
+    'Compará MacBook Air y Pro',
+    'Compará MacBook Air M3 y M4',
+    'Compará mi MacBook Air',
+    'Compará la MacBook del trabajo',
+    'Compará una MacBook Air hasta 2.000 dólares y avisame',
+    'Compará una MacBook Air https://tienda.example/x',
+    't: compará una MacBook Air',
+    'Compará una MacBook Air #privado',
     'Juan dijo: compará precios de MacBook, personal',
     '',
   ])('deja como captura «%s»', (text) => expect(parseCompareMessage(text)).toBeNull());
@@ -179,7 +200,8 @@ describe('encargos en el bot', () => {
       expect(text).toContain('Comparar &lt;MacBook&gt;');
       expect(text).toContain('En curso · 1/4');
       expect(text).toContain(`href="https://silo.example/#encargos/personal/${ID}"`);
-      expect(text).toContain('ficticios');
+      expect(text.indexOf('ficticios')).toBeGreaterThan(0);
+      expect(text.indexOf('ficticios')).toBeLessThan(text.indexOf('Comparar'));
       expect(text).not.toContain('Secreto');
     }
     expect(accept).not.toHaveBeenCalled();
@@ -191,15 +213,13 @@ describe('encargos en el bot', () => {
     expect(sent[0]!.match(/n\d/g)).toEqual(['n6', 'n5', 'n4', 'n3', 'n2']);
   });
 
-  it('sin ámbito lo pide y no consulta ni crea', async () => {
+  it('sin ámbito la consulta lo pide y no lee nada', async () => {
     const engine = fakeEngine();
     const { say, sent, accept } = harness(engine);
     await say('/encargos');
     await say('/encargos todo');
-    await say('Buscame una MacBook y compará precios');
-    expect(sent).toHaveLength(3);
+    expect(sent).toHaveLength(2);
     expect(sent[0]).toContain('Indicá el ámbito');
-    expect(sent[2]).toContain('personal o de trabajo');
     expect(engine.list).not.toHaveBeenCalled();
     expect(engine.create).not.toHaveBeenCalled();
     expect(accept).not.toHaveBeenCalled();
@@ -210,7 +230,7 @@ describe('encargos en el bot', () => {
     const { say, sent, accept } = harness(engine);
     await say('Compará precios de MacBook hasta 2000 dólares para el trabajo');
     expect(engine.create.mock.calls).toEqual([
-      [{ owner: OWNER, area: 'work' }, { goal: 'Compará precios de MacBook hasta 2000 dólares para el trabajo', constraints: { maxPrice: 2000, currency: 'USD' } }],
+      [{ owner: OWNER, area: 'work' }, { goal: 'Compará precios de MacBook hasta 2000 dólares para el trabajo', constraints: { maxPrice: 2000, currency: 'USD' }, origin: { channel: 'telegram', key: '42:1' } }],
     ]);
     expect(sent[0]).toContain(`#encargos/work/${ID}`);
     expect(sent[0]).toContain('ficticios');
@@ -271,7 +291,8 @@ describe.skipIf(!process.env.SILO_TEST_DATABASE_URL)('encargos del bot sobre Pos
   const pool = new pg.Pool({ connectionString: process.env.SILO_TEST_DATABASE_URL, options: `-c search_path=${schema}`, max: 3 });
   beforeAll(async () => {
     await pool.query(`CREATE SCHEMA ${schema}`);
-    await pool.query(await readFile('src/db/migrations/012_encargos.sql', 'utf8'));
+    const dir = 'src/db/migrations/';
+    for (const file of (await readdir(dir)).filter((f) => f.includes('encargos')).sort()) await pool.query(await readFile(dir + file, 'utf8'));
   });
   afterAll(async () => {
     await pool.query(`DROP SCHEMA ${schema} CASCADE`);

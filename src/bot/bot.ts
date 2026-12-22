@@ -27,6 +27,7 @@ import {
   itemLine,
   KIND_LABELS,
   parseCallback,
+  parseDraftCallback,
   parseFeedbackCallback,
   receiptKeyboard,
   receiptText,
@@ -284,6 +285,8 @@ export function setupBot(bot: Bot, s: BotServices): void {
 
   // --- Botones inline
   bot.on('callback_query:data', async (ctx) => {
+    const draft = parseDraftCallback(ctx.callbackQuery.data);
+    if (draft) return encargos.callback(ctx, draft);
     const fb = parseFeedbackCallback(ctx.callbackQuery.data);
     const message = ctx.callbackQuery.message;
     if (fb) {
