@@ -1,7 +1,7 @@
 // Rutas de /api/encargos (montadas tras auth + CSRF en src/http/api.ts).
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import type { EncargoEngine } from '../encargos/engine.js';
+import { OriginConflictError, type EncargoEngine } from '../encargos/engine.js';
 import type { Access, EncargoAction } from '../encargos/store.js';
 import type { AuthIdentity } from './auth.js';
 import { googleOwner } from './google.js';
@@ -23,7 +23,14 @@ const constraintsSchema = z
   })
   .strict();
 const goalSchema = text(2_000);
-const createSchema = z.object({ goal: goalSchema, constraints: constraintsSchema.default({}) }).strict();
+const createSchema = z
+  .object({
+    goal: goalSchema,
+    constraints: constraintsSchema.default({}),
+    // Identifica el envío del formulario: repetirlo devuelve el mismo encargo. Un UUID vale igual en mayúsculas.
+    requestId: z.uuid().toLowerCase().optional(),
+  })
+  .strict();
 const revision = z.number().int().positive().max(2_147_483_647);
 const plain = z.object({ revision }).strict();
 const answerSchema = z.object({ revision, answer: text(1_000) }).strict();
@@ -65,7 +72,14 @@ export function encargosRoutes(engine: EncargoEngine | undefined): Hono<Env> {
     if (!access) return c.json({ error: 'Ámbito inválido' }, 400);
     const parsed = createSchema.safeParse(await body(c));
     if (!parsed.success) return invalid(c, z.flattenError(parsed.error).fieldErrors);
-    return c.json({ item: await engine!.create(access, parsed.data) }, 201);
+    const { requestId, ...input } = parsed.data;
+    try {
+      const item = await engine!.create(access, { ...input, ...(requestId ? { origin: { channel: 'web', key: requestId } } : {}) });
+      return c.json({ item }, 201);
+    } catch (err) {
+      if (!(err instanceof OriginConflictError)) throw err;
+      return c.json({ error: 'No se pudo crear el encargo. Volvé a cargar el formulario' }, 409);
+    }
   });
 
   app.get('/:id', async (c) => {

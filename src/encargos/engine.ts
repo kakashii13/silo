@@ -57,10 +57,18 @@ export interface EncargoEngine {
 /** La clave de origen ya se usó en otro ámbito. No revela cuál ni qué contiene. */
 export class OriginConflictError extends Error {}
 
-/** Contrato publicado antes de su implementación. */
-const pending = async (): Promise<never> => {
-  throw new Error('NotImplemented');
-};
+/** Cada cuánto busca borradores vencidos el trabajador. */
+const PURGE_MS = 60_000;
+
+/** Un error de PostgreSQL puede citar los valores enviados. Solo sale el código, porque quien llama lo registra. */
+async function redacted<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    throw typeof code === 'string' ? Object.assign(new Error(`No se pudo guardar el encargo (${code})`), { code }) : err;
+  }
+}
 
 /** Error propio del ejecutor. Los demás (base caída) dejan vencer la reserva y se retoman solos. */
 class StepError extends Error {}
@@ -80,6 +88,7 @@ export function createEncargoEngine(opts: EngineOptions): EncargoEngine {
   const sleepers = new Set<() => void>();
   let stopping = false;
   let loops: Promise<void>[] = [];
+  let purgeAt = 0;
 
   const executorFor = (kind: EncargoKind) => {
     const found = executors.find((e) => e.kind === kind);
@@ -206,8 +215,20 @@ export function createEncargoEngine(opts: EngineOptions): EncargoEngine {
     return true;
   }
 
+  /** Aprovecha el ciclo del trabajador. Si quedó una tanda llena, sigue en la vuelta siguiente. */
+  async function purge(): Promise<void> {
+    if (Date.now() < purgeAt) return;
+    purgeAt = Date.now() + PURGE_MS;
+    try {
+      if ((await store.purgeDrafts(pool)) >= store.PURGE_LIMIT) purgeAt = 0;
+    } catch (err) {
+      logger.warn({ cause: err instanceof Error ? err.name : 'Error' }, 'No se pudieron limpiar los borradores vencidos');
+    }
+  }
+
   async function loop(): Promise<void> {
     while (!stopping) {
+      await purge();
       let worked = false;
       try {
         worked = await runOnce();
@@ -223,15 +244,21 @@ export function createEncargoEngine(opts: EngineOptions): EncargoEngine {
     get: (id, access) => store.getEncargo(pool, id, access),
     async create(access, input) {
       const executor = executorFor('compare_prices');
-      const item = await store.createEncargo(pool, access, { ...input, kind: executor.kind, plan: executor.steps });
-      wake();
-      return item;
+      const res = await redacted(store.createEncargo(pool, access, { ...input, kind: executor.kind, plan: executor.steps }));
+      if (!res) throw new OriginConflictError('El origen del pedido ya se usó');
+      if (res.created) wake();
+      return res.item;
     },
-    draft: pending,
-    resolveDraft: pending,
-    discardDraft: pending,
+    draft: (owner, input) => redacted(store.saveDraft(pool, owner, input)),
+    async resolveDraft(owner, id, area) {
+      const executor = executorFor('compare_prices');
+      const res = await redacted(store.resolveDraft(pool, owner, id, area, { kind: executor.kind, plan: executor.steps }));
+      if (res.ok && res.created) wake();
+      return res;
+    },
+    discardDraft: (owner, id) => redacted(store.discardDraft(pool, owner, id)),
     async mutate(id, access, revision, action) {
-      const res = await store.mutateEncargo(pool, id, access, revision, action, (kind) => executorFor(kind).steps);
+      const res = await redacted(store.mutateEncargo(pool, id, access, revision, action, (kind) => executorFor(kind).steps));
       if (res.ok) {
         if (res.revoked) active.get(res.revoked)?.abort('revoked' satisfies StopReason);
         wake();
