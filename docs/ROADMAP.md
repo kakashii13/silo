@@ -4,18 +4,27 @@ Silo es un asistente personal para recordar, organizar y delegar trabajo con seg
 
 ## Estado actual
 
-Corte del 21 de diciembre de 2026. Rama de trabajo `encargos-piloto`. Ver [guía de orquestación](../CLAUDE.md).
+Corte del 22 de diciembre de 2026. Rama de trabajo `encargos-piloto`. Ver [guía de orquestación](../CLAUDE.md).
 
 | Componente | Estado comprobado o último despliegue conocido |
 |---|---|
 | Versión activa | Interfaz y servidor de 331988b desde el 21 de diciembre, saludable. Conserva los valores privados de Finanzas de la instalación. |
 | IA | Telemetría 009, presupuesto 010 y valoraciones 011 disponibles. Tope de USD 3/mes apagado. Falta diagnosticar Flash y contrastar costes. |
 | Encargos | Comparación con catálogo ficticio en web y Telegram, en producción con las migraciones 012 y 013. Sin compras ni precios en vivo. |
-| Encargos entre canales | En producción: un pedido por mensaje de origen, botones para elegir el ámbito en Telegram, y reintento web sin duplicar. Falta probarlo con un mensaje real. Ver [Encargos](ENCARGOS.md#encargos-en-telegram). |
+| Encargos entre canales | En producción: un pedido por mensaje de origen, botones para elegir el ámbito en Telegram, y reintento web sin duplicar. Prueba real confirmada el 22 de diciembre con un encargo completado desde Telegram. Ver [Encargos](ENCARGOS.md#encargos-en-telegram). |
 | Integraciones | En Git, sin conectar, están el adaptador de tiendas y el contrato de agentes de prueba. |
-| Panel contextual | Respuestas locales con fuentes de la selección. El hilo del Asistente se pierde al salir. No hay autonomía general ni memoria conversacional persistente. |
+| Panel contextual | Respuestas locales con fuentes de la selección. El hilo del Asistente se pierde al salir. Hoy y Telegram ya comparten [memoria opcional por perfil y ámbito](GOOGLE.md#memoria-opcional). |
 
-**Próximo objetivo propuesto:** validar precios reales en modo lectura. Ver [plan operativo](ROADMAP-ASISTENTE.md#próxima-entrega-propuesta).
+**Próxima entrega.** Poder conversar con Silo en lenguaje natural, retomar el hilo desde otro dispositivo y resolver una tarea cotidiana sin perder la rapidez de los recordatorios. Ver el [plan operativo](ROADMAP-ASISTENTE.md#próxima-entrega-propuesta).
+
+### Prioridades de producto · 22 de diciembre
+
+1. **Silo conversacional.** Responder preguntas generales y sobre datos propios, entender repreguntas y continuar en el Asistente web lo iniciado en Telegram. Reutilizar la memoria voluntaria de Hoy.
+2. **Silo conectado.** Ampliar las consultas de Gmail, Calendar y Drive al contenido autorizado. Incorporar búsqueda web e investigación de productos, viajes y servicios con fuentes y fechas.
+3. **Silo proactivo.** Preparar un resumen diario, seguir compromisos propios y respuestas pendientes de terceros, ayudar a planificar y enriquecer la revisión semanal. Respetar preferencias y evitar avisos repetidos.
+4. **Silo autónomo.** Ampliar Encargos con investigaciones en segundo plano, agentes especializados y automatizaciones recurrentes sujetas a permisos, límites y confirmaciones.
+
+Quedan en pausa el comparador específico de tres tiendas, los módulos independientes y los rediseños amplios. Se mantienen Asistente, Hoy, Actividad y Memoria, con un solo detalle por encargo.
 
 **Validación de referencia.** Pasaron 831 pruebas con PostgreSQL 17, con Telegram y la red simulados. La auditoría con datos sintéticos cubrió 84 casos en cuatro anchos y ambos temas, sin desbordes, títulos principales duplicados ni errores de consola. Quedan 16 casos con algún objetivo táctil inferior a 44 px, incluidos enlaces. Falta un teléfono físico. La [auditoría inicial](AUDITORIA-31.md) describe la situación anterior.
 
@@ -141,7 +150,7 @@ La entrega anterior de telemetría correspondía a fc23583. Pasaron 498 pruebas 
 
 - [x] Motor persistente, recuperación tras caídas, cancelación, preguntas, edición y rutas de la API. Migración 012. Ver [Sistema](SISTEMA.md#encargos).
 - [x] Comparador demo integrado en la web. Prueba de creación, aclaración de moneda y resultado con PostgreSQL.
-- [x] Consultar encargos desde Telegram y crear la comparación demo con un pedido inequívoco. En Git, sin activar en producción.
+- [x] Consultar encargos desde Telegram y crear la comparación demo con un pedido inequívoco. En producción desde el 21 de diciembre.
 - [ ] Responder, corregir y cancelar encargos desde Telegram.
 - [x] Contrato local para delegar un paso en un agente, con adaptador de prueba. Sin conectar. Ver [Sistema](SISTEMA.md#agentes).
 - [ ] Mostrar en Hoy los encargos que necesitan atención y permitir descartar los bloqueados y fallidos.

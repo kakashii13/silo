@@ -1,6 +1,6 @@
 # Roadmap de Silo · asistente personal
 
-21 de diciembre de 2026 · Propuesta de desarrollo. Ninguna etapa de este documento activa servicios, gastos o permisos.
+22 de diciembre de 2026 · Propuesta de desarrollo. Ninguna etapa de este documento activa servicios, gastos o permisos.
 
 ## Objetivo
 
@@ -8,32 +8,39 @@ Que Silo detecte a tiempo lo que requiere atención, explique por qué importa y
 
 ## Próxima entrega propuesta
 
-**Precios reales en modo lectura.** Comparar una MacBook con tiendas argentinas y mostrar resultados que no se confundan con la demostración. El adaptador está en Git, sin conectar. Partir del [estado actual](ROADMAP.md#estado-actual).
+**Silo conversacional.** El primer objetivo es que una pregunta cotidiana termine en una respuesta útil o en un recordatorio confirmado, aunque la conversación cambie de canal. El orden de las cuatro fases está en el [roadmap general](ROADMAP.md#estado-actual).
 
-| Responsable sugerido | Trabajo y límites |
-|---|---|
-| Claude, orquestación | Fijar el contrato y la activación separada de la demo. Verificar condiciones de uso de cada tienda y pedir autorización antes de la primera consulta real en el servidor. |
-| Opus 5.6 A | Fuentes. Límite de consultas, tiempos, cancelación y fallo parcial de una tienda. Fecha y procedencia de cada precio. |
-| Opus 5.6 B | Resultado. Variantes equivalentes, monedas separadas, envío y cuotas desconocidos visibles, precio viejo advertido. |
-| Gemini Hydrogen | Pruebas con respuestas grabadas y depuradas, presentación en ambos canales y controles táctiles restantes. |
+### Alcance de la primera entrega
+
+- Entender preguntas generales, consultas sobre datos propios, repreguntas, capturas y recordatorios sin exigir comandos. Conservar los atajos actuales. Ante una ambigüedad que pueda crear o modificar datos, pedir una aclaración breve.
+- Conectar el hilo del Asistente con la [memoria opcional de Hoy y Telegram](GOOGLE.md#memoria-opcional). Respetar sus límites, cifrado, controles de borrado y separación entre Todo, Personal y Trabajo. Sin consentimiento, mantener la conversación temporal.
+- Consultar primero las herramientas de lectura disponibles para tareas, notas y agenda. Mostrar las fuentes de los datos propios y aclarar qué información falta. Conservar las respuestas locales del panel contextual.
+- Validar perfil, ámbito y permisos en cada turno. Excluir contenido marcado con #privado de llamadas externas. Mantener operativos los recordatorios aunque falle el proveedor de IA.
 
 ### Prueba de aceptación
 
-1. Con respuestas grabadas, cada oferta muestra tienda, enlace, fecha y qué dato falta. Ninguna se inventa.
-2. Si una tienda falla o cambia su formato, se entrega lo demás y se dice cuál faltó. Si fallan todas, el encargo se bloquea con motivo y no recurre al catálogo ficticio.
-3. Demostración y precios reales no se mezclan en un mismo resultado. Ambos canales indican cuál es.
-4. Con la activación apagada no sale ninguna consulta. No hay compras, sesiones iniciadas ni reservas.
+1. En Telegram, preguntar «¿Qué me queda pendiente esta semana?» y luego «¿Y para mañana?». La respuesta usa las tareas del ámbito elegido, ajusta la fecha y enlaza los registros. Una pregunta general como «¿Cómo priorizo esas tareas?» recibe una explicación sin crear una captura.
+2. Con memoria habilitada, abrir el Asistente web con el mismo perfil y ámbito, retomar el hilo y pedir «Recordame la primera mañana a las 9». Verificar la tarea y la hora, y comprobar que una reentrega del mensaje genera un único recordatorio.
+3. Cambiar de perfil o ámbito, revocar permisos y borrar el hilo en casos separados. Comprobar que las respuestas siguientes excluyen el contexto que dejó de estar disponible. Repetir con memoria apagada y verificar que el hilo no se guarda.
+4. Simular una caída de IA. Un recordatorio explícito sigue funcionando y una consulta que requiere el modelo informa el fallo sin inventar datos ni crear tareas.
 
-### Entrega anterior: un encargo, dos canales
+Durante el piloto, medir consultas resueltas, repreguntas que requieren repetir contexto, duplicados y latencia de recordatorios frente al flujo actual. Usar métricas agregadas sin registrar el texto de la conversación.
 
-Implementada y desplegada el 21 de diciembre. Falta la prueba con un mensaje real de Telegram. Un pedido de Telegram sin ámbito se resuelve con un botón, una reentrega no duplica y el enlace abre el mismo encargo en la web. El recorrido está en `tests/encargos-canales.test.ts`. Detalle en [Encargos](ENCARGOS.md#encargos-en-telegram).
+### Entrega anterior · un encargo, dos canales
 
-### En paralelo y después
+Desplegada el 21 de diciembre. El 22 se confirmó un encargo real de Telegram completado en producción con ofertas ficticias. La prueba automatizada de reentregas y continuidad web usa Telegram simulado. Ver [Encargos](ENCARGOS.md#encargos-en-telegram).
 
-- Revisar en Sistema → IA los intentos por causa, operación y modelo. El 21 de diciembre había solo tres registrados, todos correctos: muestra insuficiente para cambiar de modelo o activar el tope. Comparar mediana, p95, calidad y coste cuando alcance.
-- Avisar por Telegram cuando un encargo termina o necesita respuesta, sin duplicar y respetando el silencio.
-- Validar la recuperación externa, OAuth y entregas. Probar con teléfono real.
-- Evaluar agentes en un entorno aislado con permisos, cuotas, cancelación y límites verificados. Luego abordar historial voluntario entre canales y borradores de acciones sujetos a aprobación.
+### Trabajo en paralelo y entregas posteriores
+
+- Revisar causas de fallo, calidad, latencia y coste por tarea antes de cambiar de modelo o activar el tope. Evaluar Gemini, OpenAI y Claude sobre los mismos casos. Sigue pendiente validar Codex como proveedor dentro de Silo.
+- Verificar recuperación externa, renovación de Google, entregas y controles táctiles en un teléfono físico.
+- Para la fase conectada, integrar las fuentes en la conversación. Para la proactiva, permitir elegir horario y silenciar avisos. Para la autónoma, probar aislamiento, cuotas, cancelación y reintentos antes de habilitar agentes. Avisar desde Telegram cuando un encargo termine o necesite respuesta y permitir corregirlo o cancelarlo desde el mismo detalle.
+
+### Piloto de precios en pausa
+
+El adaptador de tres tiendas sigue desconectado. Al retomar la investigación abierta, usar la MacBook como caso de prueba. Revisar las condiciones de cada fuente y pedir autorización antes de la primera consulta real. Probar primero con respuestas grabadas.
+
+Comparar variantes equivalentes, separar monedas y mostrar enlace, fecha, antigüedad y datos faltantes de envío o cuotas. Ante un fallo parcial, identificar la fuente ausente. Si fallan todas, bloquear con motivo. Mantener separados los resultados reales y ficticios en ambos canales. Con la integración apagada no debe salir ninguna consulta. Sin compras, sesiones ni reservas.
 
 ## Punto de partida
 
@@ -43,7 +50,7 @@ Implementada y desplegada el 21 de diciembre. Falta la prueba con un mensaje rea
 - La facturación de Gemini API debe estar en prepago, sin recarga automática, con créditos promocionales verificados en el mismo proyecto que usa la clave. No sumar créditos de otras cuentas al saldo operativo.
 - Se ensayó la restauración aislada de datos. Sigue pendiente verificar la recuperación desde la copia externa y la custodia separada de la clave antes de ampliar escrituras autónomas.
 
-## Etapas de referencia y criterios técnicos
+## Criterios técnicos de referencia por tema
 
 ### 1. Medir y limitar el consumo
 
@@ -69,7 +76,7 @@ Compartir herramientas de lectura entre web, Finanzas y Telegram autorizado. Val
 
 ### 3.1. Delegar un encargo de compra en modo lectura
 
-Aplicar el piloto de [comparación de MacBook](ENCARGOS.md) antes de ampliar la iniciativa. Validar fuentes, cancelación, recuperación tras reinicio y entrega única.
+Al retomar el piloto de [comparación de MacBook](ENCARGOS.md), mantener el modo de solo lectura. Validar fuentes, cancelación, recuperación tras reinicio y entrega única.
 
 ### 4. Incorporar iniciativa sin saturar
 
